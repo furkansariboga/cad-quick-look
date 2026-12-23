@@ -1,0 +1,28 @@
+[package]
+name = "cad-core"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Reads CAD and mesh files and does the camera math for CAD Quick Look"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+# STEP, IGES and BREP through the C++ library in ../brep, which has to be linked too.
+brep = []
+
+[dependencies]
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }
+quick-xml = "0.43"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.test]
+opt-level = 1
+overflow-checks = true

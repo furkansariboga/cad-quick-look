@@ -1,0 +1,16 @@
+#!/bin/bash
+# Fails if a file below the given paths contains a path or name of the machine
+# that built it.
+set -euo pipefail
+found=0
+while IFS= read -r -d '' file; do
+    for text in "/Users/" "/home/" "$(id -un)@" "$(hostname -s)"; do
+        if LC_ALL=C grep -aqF -- "$text" "$file"; then
+            echo "$file contains \"$text\":" >&2
+            strings -a - "$file" | grep -F -- "$text" | head -5 >&2
+            found=1
+        fi
+    done
+done < <(find "$@" -type f -print0)
+[[ $found == 0 ]] && echo "No build machine details found."
+exit $found

@@ -1,0 +1,25 @@
+#!/bin/bash
+# Installs the app for the current user and activates its Quick Look extensions.
+#
+#   scripts/install.sh [path to "CAD Quick Look.app"]     default: the one in dist/
+set -euo pipefail
+source_app=${1:-"$(dirname "$0")/../dist/CAD Quick Look.app"}
+target="$HOME/Applications/CAD Quick Look.app"
+id=io.github.furkansariboga.CADQuickLook
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+[[ "$(plutil -extract CFBundleIdentifier raw "$source_app/Contents/Info.plist" 2>/dev/null)" == "$id" ]] ||
+    { echo "This is not CAD Quick Look: $source_app" >&2; exit 1; }
+pkill -x CADQuickLook || true
+mkdir -p "$HOME/Applications"
+rm -rf "$target"
+ditto --noextattr "$source_app" "$target"  # also drops the quarantine mark of a download
+"$lsregister" -f "$target"
+for extension in Preview Thumbnail; do
+    pluginkit -a "$target/Contents/PlugIns/$extension.appex"
+    pluginkit -e use -i "$id.$extension"
+done
+qlmanage -r >/dev/null 2>&1
+qlmanage -r cache >/dev/null 2>&1
+echo "Installed in $target"
+echo "Select a CAD file in Finder and press Space."
