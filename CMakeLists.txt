@@ -104,7 +104,7 @@ add_reader_service(App ../../../../Frameworks)
 add_reader_service(Preview ../../../../../../../Frameworks)
 add_reader_service(Thumbnail ../../../../../../../Frameworks)
 
-set(icon mac/app/AppIcon.icns)
+set(icon packaging/icon/AppIcon.icns)
 set_source_files_properties(${icon} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(CADQuickLook MACOSX_BUNDLE mac/app/main.mm ${icon})
 set_target_properties(CADQuickLook PROPERTIES OUTPUT_NAME CADQuickLook BUILD_RPATH "@executable_path/../Frameworks" MACOSX_BUNDLE_INFO_PLIST ${CMAKE_BINARY_DIR}/App-Info.plist)

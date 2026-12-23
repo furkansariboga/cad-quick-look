@@ -1,16 +1,23 @@
 #!/bin/bash
-# Makes mac/app/AppIcon.icns and the picture for the README from mac/app/icon/AppIcon.iconset.
-# Its pictures come from AppIcon.svg, and those of 16 and 32 points from AppIcon-small.svg.
+# Makes the icon: the SVG files, AppIcon.iconset and AppIcon.icns in
+# packaging/icon, and the picture for the README.
 # Only needed after a change to the icon; the results are in the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-iconset=mac/app/icon/AppIcon.iconset
+icon=packaging/icon
+python3 $icon/make-icon.py
+rm -rf $icon/AppIcon.iconset
+mkdir $icon/AppIcon.iconset
+small=()
+large=()
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
-        name="icon_${size}x$size$([[ $scale == 1 ]] || echo @2x).png"
-        width=$(sips -g pixelWidth "$iconset/$name" | awk '/pixelWidth/ { print $2 }')
-        [[ "$width" == $((size * scale)) ]] || { echo "$name is missing or has the wrong size" >&2; exit 1; }
+        file="$icon/AppIcon.iconset/icon_${size}x$size$([[ $scale == 1 ]] || echo @2x).png"
+        pixels=$((size * scale))
+        if [[ $pixels -le 32 ]]; then small+=($pixels "$file"); else large+=($pixels "$file"); fi
     done
 done
-iconutil --convert icns --output mac/app/AppIcon.icns "$iconset"
-cp "$iconset/icon_128x128@2x.png" docs/icon.png
+swift $icon/render.swift $icon/AppIcon-small.svg "${small[@]}"
+swift $icon/render.swift $icon/AppIcon.svg "${large[@]}"
+iconutil --convert icns --output $icon/AppIcon.icns $icon/AppIcon.iconset
+cp "$icon/AppIcon.iconset/icon_128x128@2x.png" docs/icon.png

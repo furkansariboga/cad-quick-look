@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="">
+
 # CAD Quick Look
 
 Select a CAD file in Finder, press Space, and look at it in 3D. Zoom, move and
@@ -107,6 +109,7 @@ This builds, runs the tests, and writes the app and the zip to `dist/`.
 | `core/` | Mesh readers, camera and thumbnail drawing, in Rust |
 | `reader/` | The process that reads STEP, IGES and BREP, on top of Open CASCADE |
 | `mac/` | App, preview extension and thumbnail extension, in Objective-C++ |
+| `packaging/icon/` | The app icon; `scripts/make-icon.sh` makes it |
 | `tests/` | Tests of the parts above |
 
 `tests/verify_quicklook.py` checks the installed extension inside the system's

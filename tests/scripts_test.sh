@@ -34,6 +34,7 @@ installed="$work/home/Applications/CAD Quick Look.app"
 HOME="$work/home" "$scripts/install.sh" "$app" >/dev/null || fail "install.sh"
 HOME="$work/home" "$scripts/install.sh" "$installed" >/dev/null || fail "install.sh with the installed app"
 codesign --verify --deep --strict "$installed" || fail "the installed app"
+if grep Hydra "$work/calls"; then fail "install.sh changed the switch for Apple's viewer"; fi
 [[ $(ls "$work/home/Applications" | wc -l) -eq 1 ]] || fail "something else was left behind"
 codesign --remove-signature "$app"
 if HOME="$work/home" "$scripts/install.sh" "$app" >/dev/null 2>&1; then fail "an app without a signature was installed"; fi
