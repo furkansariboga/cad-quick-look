@@ -29,6 +29,38 @@ Colors are shown where the file has them. Finder also gets thumbnails.
 
 Needs macOS 10.15 or later. One app runs on both Intel and Apple Silicon Macs.
 
+### With Homebrew
+
+```bash
+brew install --cask furkansariboga/tap/cad-quick-look
+```
+
+```bash
+open "/Applications/CAD Quick Look.app"
+```
+
+Open the app once, as above. This tells macOS about the Quick Look extension.
+Homebrew does not run on macOS 10.15. There, use the zip.
+
+The app is not notarized. The [cask](https://github.com/furkansariboga/homebrew-tap)
+removes the quarantine mark of the download from this app, so Gatekeeper does
+not check it. If you do not want this, use the zip.
+
+To update:
+
+```bash
+brew upgrade --cask cad-quick-look
+```
+
+To uninstall, first turn off the switch for STL, OBJ and PLY in the app, if you
+turned it on. This gives these files back to Apple's viewer. Then run:
+
+```bash
+brew uninstall --cask cad-quick-look
+```
+
+### With the zip
+
 1. Download `CADQuickLook-….zip` from the [releases](../../releases) and open it.
 2. Move **CAD Quick Look** to your Applications folder.
 3. Open the app once. This tells macOS about the Quick Look extension.
@@ -139,6 +171,31 @@ Fare veya trackpad ile yakınlaştırabilir, taşıyabilir ve döndürebilirsini
 Ücretsiz ve açık kaynaktır.
 
 **Kurulum** (macOS 10.15 ve sonrası, Intel ve Apple Silicon için tek uygulama):
+
+Homebrew ile:
+
+```bash
+brew install --cask furkansariboga/tap/cad-quick-look
+```
+
+```bash
+open "/Applications/CAD Quick Look.app"
+```
+
+Uygulamayı yukarıdaki gibi bir kez açın. macOS, Quick Look eklentisini böyle bulur.
+Homebrew macOS 10.15'te çalışmaz, orada zip dosyasını kullanın.
+
+Uygulama Apple tarafından onaylanmış (notarized) değildir.
+[Cask](https://github.com/furkansariboga/homebrew-tap), indirme sırasında konan
+karantina işaretini bu uygulamadan kaldırır, bu yüzden Gatekeeper onu denetlemez.
+Bunu istemiyorsanız zip dosyasını kullanın.
+
+- Güncelleme: `brew upgrade --cask cad-quick-look`
+- Kaldırma: STL, OBJ ve PLY seçeneğini açtıysanız önce uygulamada kapatın. Böylece bu
+  dosyalar Apple'ın görüntüleyicisine geri döner. Sonra
+  `brew uninstall --cask cad-quick-look` komutunu çalıştırın.
+
+Zip ile:
 
 1. [Sürümler](../../releases) sayfasından zip dosyasını indirip açın.
 2. **CAD Quick Look** uygulamasını Uygulamalar klasörüne taşıyın.
