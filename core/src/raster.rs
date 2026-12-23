@@ -30,9 +30,24 @@ impl Canvas {
             let hi = p.iter().map(|q| q[k]).fold(f64::NEG_INFINITY, f64::max).ceil() as usize;
             lo..hi.min(size)
         };
+        let columns = range(0, self.width);
         for y in range(1, self.height) {
-            for x in range(0, self.width) {
-                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let py = y as f64 + 0.5;
+            // The part of the row that is inside of all three sides. One pixel
+            // more on both ends leaves the exact decision to the test below.
+            let (mut lo, mut hi) = (columns.start as f64, columns.end as f64);
+            for (a, b) in [(p[1], p[2]), (p[2], p[0]), (p[0], p[1])] {
+                let slope = (a[1] - b[1]) / area;
+                let start = (a[0] * (b[1] - py) - b[0] * (a[1] - py)) / area; // at x = 0
+                let zero = -start / slope;
+                if slope > 0.0 {
+                    lo = lo.max(zero - 1.5);
+                } else if slope < 0.0 {
+                    hi = hi.min(zero + 1.5);
+                }
+            }
+            for x in lo as usize..(hi.ceil() as usize).min(columns.end) {
+                let px = x as f64 + 0.5;
                 let w0 = ((p[1][0] - px) * (p[2][1] - py) - (p[2][0] - px) * (p[1][1] - py)) / area;
                 let w1 = ((p[2][0] - px) * (p[0][1] - py) - (p[0][0] - px) * (p[2][1] - py)) / area;
                 let w2 = 1.0 - w0 - w1;

@@ -81,7 +81,9 @@ The bar at the bottom changes what dragging does, and has standard views.
 The app does not use the network. The extensions run in the macOS sandbox and
 can only read the file that is shown. The readers for STL, 3MF, AMF, OBJ, PLY
 and OFF are written in Rust, with unsafe code only at the border to C. STEP, IGES
-and BREP use Open CASCADE, which is C++. The tests also read damaged files.
+and BREP use Open CASCADE, which is C++. It runs in a process of its own, in a
+sandbox without any access to files, and it is ended when a damaged file keeps it
+busy for too long. The tests also read damaged files.
 
 ## Build
 
@@ -103,12 +105,14 @@ This builds, runs the tests, and writes the app and the zip to `dist/`.
 | Folder | What it holds |
 | --- | --- |
 | `core/` | Mesh readers, camera and thumbnail drawing, in Rust |
-| `brep/` | STEP, IGES and BREP reader, on top of Open CASCADE |
+| `reader/` | The process that reads STEP, IGES and BREP, on top of Open CASCADE |
 | `mac/` | App, preview extension and thumbnail extension, in Objective-C++ |
 | `tests/` | Tests of the parts above |
 
 `tests/verify_quicklook.py` checks the installed extension inside the system's
-Quick Look. It needs a build with `-DCQL_DIAGNOSTICS=ON`.
+Quick Look. It needs a build with `-DCQL_DIAGNOSTICS=ON`: then it checks that the
+model stays still. With `-DCQL_SELF_TEST=ON` too, that build moves the model by
+itself, to check zoom, move and rotate.
 
 macOS 10.15 is the build target, but no test has run on a 10.15 machine yet.
 Reports are welcome.
@@ -118,7 +122,7 @@ Reports are welcome.
 [MIT](LICENSE). The app includes [Open CASCADE Technology](https://dev.opencascade.org)
 under the LGPL 2.1 with an exception, and some Rust libraries. See
 [third_party/NOTICES.md](third_party/NOTICES.md). Open CASCADE is part of
-`libCADCore.dylib` in the app. To use a changed version, build it with
+`Contents/Frameworks/libCADReader.dylib` in the app. To use a changed version, build it with
 `scripts/build-occt.sh` and `scripts/build.sh`, or replace that library.
 
 ## Türkçe

@@ -3,7 +3,7 @@ use crate::model::{Color, Result};
 use crate::scan;
 use crate::transform::Transform;
 use crate::xml::{Node, Xml};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const MAX_DEPTH: usize = 32;
 const MAX_INSTANCES: usize = 200_000;
@@ -204,8 +204,8 @@ pub fn read(data: &[u8], mesh: &mut MeshBuilder) -> Result<()> {
     let mut doc = parse(data, mesh)?;
     // Whatever no constellation uses is shown where it is.
     let used: HashSet<i64> = doc.constellations.values().flatten().map(|i| i.object).collect();
-    let mut roots: Vec<i64> = doc.constellations.keys().chain(doc.objects.keys()).copied().filter(|id| !used.contains(id)).collect();
-    roots.dedup();
+    // An object and a constellation can have the same number; `place` shows both.
+    let roots: BTreeSet<i64> = doc.constellations.keys().chain(doc.objects.keys()).copied().filter(|id| !used.contains(id)).collect();
     for id in roots {
         doc.place(id, &Transform::IDENTITY, 0, mesh)?;
     }

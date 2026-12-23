@@ -9,6 +9,8 @@ pub type Vec3 = [f64; 3];
 
 const RADIANS_PER_POINT: f64 = PI / 400.0;
 const MAGNIFICATION: (f64, f64) = (0.1, 2000.0);
+/// A long part seen from its end is already much enlarged when it fits.
+const MAGNIFICATION_OF_FITTED: f64 = 200.0;
 const MARGIN: f64 = 1.12;
 /// Looking for the surface under the pointer takes too long in larger models.
 const MAX_PICK_TRIANGLES: usize = 3_000_000;
@@ -139,11 +141,14 @@ impl Camera {
 
     pub fn fit(&mut self) {
         self.target = [0.0; 3];
+        self.half_height = self.fitted_half_height();
+        self.fitted = true;
+    }
+    fn fitted_half_height(&self) -> f64 {
         // The bounding box as seen from the current direction.
         let extent = |axis: Vec3| (0..3).map(|k| axis[k].abs() * self.size[k]).sum::<f64>();
         let half = extent(self.up()).max(extent(self.right()) * self.height / self.width) / 2.0 * MARGIN;
-        self.half_height = half.max(self.radius * 1e-3);
-        self.fitted = true;
+        half.max(self.radius * 1e-3)
     }
 
     /// Drags the surface with the pointer. `pivot` stays where it is on screen.
@@ -189,7 +194,10 @@ impl Camera {
             return;
         }
         let now = self.magnification();
-        let factor = (now * factor).clamp(MAGNIFICATION.0, MAGNIFICATION.1) / now;
+        let fitted = now * self.half_height / self.fitted_half_height();
+        // Never turns the direction around, not even from outside of the limits.
+        let most = MAGNIFICATION.1.max(fitted * MAGNIFICATION_OF_FITTED).max(now);
+        let factor = (now * factor).clamp(MAGNIFICATION.0.min(now), most) / now;
         let keep = 1.0 - 1.0 / factor;
         self.shift(x * keep, y * keep);
         self.half_height /= factor;

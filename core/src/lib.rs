@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop)] // indices read better in math
 
 mod amf;
+mod brep;
 mod builder;
 pub mod camera;
 #[allow(unsafe_code)]

@@ -258,6 +258,9 @@
     _stop = stop;
     _message.stringValue = @"";
     _info.stringValue = @"";
+    _model = nil;  // also keeps the bar away
+    _sceneView.scene = nil;
+    _edges = nil;
     _sceneView.hidden = _bar.hidden = YES;
     [_spinner startAnimation:nil];
     __weak CQLViewerView *weakSelf = self;
@@ -308,8 +311,10 @@
     cql_camera_set_model(_camera, model.handle);
     [self updateBackground];
     [self updateLayoutForSize];
-#ifdef CQL_DIAGNOSTICS
+#ifdef CQL_SELF_TEST
     [self performSelector:@selector(testEvents) withObject:nil afterDelay:1];
+#elif defined(CQL_DIAGNOSTICS)
+    for (NSNumber *delay in @[ @1, @3, @6 ]) [self performSelector:@selector(writeTimedDiagnostics) withObject:nil afterDelay:delay.doubleValue];
 #endif
 }
 
@@ -422,6 +427,7 @@
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(writeDiagnostics) object:nil];
     [self performSelector:@selector(writeDiagnostics) withObject:nil afterDelay:0.15];
 }
+#ifdef CQL_SELF_TEST
 // Quick Look forwards no synthetic events to an extension, so the test build
 // sends them itself, through its real window and the normal search for the view.
 - (void)testEvents {
@@ -462,6 +468,8 @@
             ((void (^)(void))steps[i][1])();
         });
 }
+#endif
+- (void)writeTimedDiagnostics { [self writeDiagnostics]; }
 - (void)writeDiagnostics {
     static int count = 0;
     ++count;

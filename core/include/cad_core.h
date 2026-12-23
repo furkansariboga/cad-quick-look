@@ -40,6 +40,13 @@ typedef bool (*CQLCancelled)(void *context);
 
 typedef enum { CQLLoaded = 0, CQLFailed = 1, CQLCancelledByCaller = 2 } CQLStatus;
 
+// Starts the program in ../../reader for one file, and ends it. Without them, the
+// core runs `cad-reader` next to the current program. `start` returns NULL when it
+// fails. The core closes the files. Call this once, before anything is loaded.
+typedef void *(*CQLStartReader)(const char *format, uint64_t maxTriangles, int input, int output);
+typedef void (*CQLStopReader)(void *reader);
+void cql_use_reader(CQLStartReader start, CQLStopReader stop, double maxSeconds);
+
 // Writes a message for the user to `error` when it fails. `cancelled` can be NULL.
 CQLStatus cql_model_load(const char *path, CQLCancelled cancelled, void *context, CQLModel **model, char *error,
                          size_t errorSize);

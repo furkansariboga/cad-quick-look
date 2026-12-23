@@ -56,6 +56,8 @@ impl Hasher for PointHasher {
         self.0.wrapping_mul(0xBF58_476D_1CE4_E5B9)
     }
 }
+/// For all polygons of a file. Takes a few seconds.
+const MAX_CLIPPING_WORK: u64 = 1_000_000_000;
 
 pub struct MeshBuilder<'o> {
     options: &'o LoadOptions<'o>,
@@ -68,6 +70,8 @@ pub struct MeshBuilder<'o> {
     triangle_colors: Vec<u32>,
     palette: Vec<Color>,
     last_color: usize,
+    /// Comparisons that cutting polygons has taken.
+    clipping_work: u64,
     pub unit: &'static str,
     pub y_up: bool,
 }
@@ -83,6 +87,7 @@ impl<'o> MeshBuilder<'o> {
             triangle_colors: Vec::new(),
             palette: Vec::new(),
             last_color: 0,
+            clipping_work: 0,
             unit: "",
             y_up: false,
         }
@@ -161,11 +166,8 @@ impl<'o> MeshBuilder<'o> {
         if n < 3 || polygon.iter().any(|&i| i as usize >= self.positions.len()) {
             return Ok(());
         }
-        if n == 3 || n > 1024 {
-            for i in 1..n - 1 {
-                self.add_triangle([polygon[0], polygon[i], polygon[i + 1]], color)?;
-            }
-            return Ok(());
+        if n == 3 {
+            return self.add_triangle([polygon[0], polygon[1], polygon[2]], color);
         }
         // Ear clipping, in the plane that the polygon faces most.
         let at = |i: u32| self.positions[i as usize].map(f64::from);
@@ -179,26 +181,47 @@ impl<'o> MeshBuilder<'o> {
         }
         let axis = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap_or(2);
         let sign = if normal[axis] < 0.0 { -1.0 } else { 1.0 };
-        let mut rest: Vec<(u32, [f64; 2])> =
-            polygon.iter().map(|&i| (i, [at(i)[(axis + 1) % 3], at(i)[(axis + 2) % 3]])).collect();
-        let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        let points: Vec<[f64; 2]> = polygon.iter().map(|&i| [at(i)[(axis + 1) % 3], at(i)[(axis + 2) % 3]]).collect();
+        let area = |a: usize, b: usize, c: usize| {
+            let [a, b, c] = [points[a], points[b], points[c]];
             sign * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
         };
-        while rest.len() > 3 {
-            let m = rest.len();
-            let is_ear = |&i: &usize| {
-                let (a, b, c) = (rest[(i + m - 1) % m], rest[i], rest[(i + 1) % m]);
-                area(a.1, b.1, c.1) > 0.0
-                    && !rest.iter().any(|p| {
-                        p.0 != a.0 && p.0 != b.0 && p.0 != c.0 && area(a.1, b.1, p.1) >= 0.0 && area(b.1, c.1, p.1) >= 0.0 && area(c.1, a.1, p.1) >= 0.0
-                    })
-            };
-            // Degenerate or self-intersecting: carry on regardless.
-            let ear = (0..m).find(is_ear).unwrap_or(0);
-            self.add_triangle([rest[(ear + m - 1) % m].0, rest[ear].0, rest[(ear + 1) % m].0], color)?;
-            rest.remove(ear);
+        // The corners that are left, as a ring.
+        let mut next: Vec<usize> = (0..n).map(|i| (i + 1) % n).collect();
+        let mut previous: Vec<usize> = (0..n).map(|i| (i + n - 1) % n).collect();
+        // Only a corner that points inward can be in the way of a cut.
+        let mut inward: Vec<usize> = (0..n).filter(|&i| area(previous[i], i, next[i]) <= 0.0).collect();
+        let (mut left, mut at, mut failed) = (n, 0, 0);
+        while left > 3 {
+            let (a, b, c) = (previous[at], at, next[at]);
+            // Degenerate or self-intersecting, or far too large: carry on regardless.
+            let give_up = failed >= left || self.clipping_work > MAX_CLIPPING_WORK;
+            if !give_up {
+                self.clipping_work += inward.len() as u64 + 1;
+                let blocks = |&p: &usize| {
+                    ![a, b, c].iter().any(|&q| polygon[q] == polygon[p]) && area(a, b, p) >= 0.0 && area(b, c, p) >= 0.0 && area(c, a, p) >= 0.0
+                };
+                if area(a, b, c) <= 0.0 || inward.iter().any(blocks) {
+                    failed += 1;
+                    at = c;
+                    if failed & 0xFF == 0 {
+                        self.check()?;
+                    }
+                    continue;
+                }
+            }
+            self.add_triangle([a, b, c].map(|i| polygon[i]), color)?;
+            (next[a], previous[c]) = (c, a);
+            left -= 1;
+            failed = 0;
+            if !give_up {
+                // Cutting an ear can only turn its neighbors outward.
+                inward.retain(|&i| i != b && ((i != a && i != c) || area(previous[i], i, next[i]) <= 0.0));
+            }
+            // Not the same corner again, which would make a fan of slivers.
+            at = next[c];
         }
-        self.add_triangle([rest[0].0, rest[1].0, rest[2].0], color)
+        self.add_triangle([previous[at], at, next[at]].map(|i| polygon[i]), color)
     }
 
     /// Gives vertices with identical coordinates (and colors) the same number.

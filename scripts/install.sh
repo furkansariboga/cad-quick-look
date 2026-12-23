@@ -6,14 +6,19 @@ set -euo pipefail
 source_app=${1:-"$(dirname "$0")/../dist/CAD Quick Look.app"}
 target="$HOME/Applications/CAD Quick Look.app"
 id=io.github.furkansariboga.CADQuickLook
-lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+lsregister=${LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}
 
 [[ "$(plutil -extract CFBundleIdentifier raw "$source_app/Contents/Info.plist" 2>/dev/null)" == "$id" ]] ||
     { echo "This is not CAD Quick Look: $source_app" >&2; exit 1; }
+codesign --verify --deep --strict "$source_app"  # macOS ignores the extensions otherwise
 pkill -x CADQuickLook || true
 mkdir -p "$HOME/Applications"
-rm -rf "$target"
-ditto --noextattr "$source_app" "$target"  # also drops the quarantine mark of a download
+if [[ ! "$source_app" -ef "$target" ]]; then
+    rm -rf "$target.new"
+    ditto --noextattr "$source_app" "$target.new"  # also drops the quarantine mark of a download
+    rm -rf "$target"
+    mv "$target.new" "$target"
+fi
 "$lsregister" -f "$target"
 for extension in Preview Thumbnail; do
     pluginkit -a "$target/Contents/PlugIns/$extension.appex"

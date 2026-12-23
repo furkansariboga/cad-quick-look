@@ -3,9 +3,14 @@
 
 use crate::model::{Error, Result};
 use miniz_oxide::inflate::{decompress_to_vec_with_limit, TINFLStatus};
+use std::cell::Cell;
 
-/// The most that a compressed file may expand to.
-const MAX_INFLATED: usize = 1_500_000_000;
+/// The most that a compressed file may expand to, over all of its parts. Models
+/// are text and compress well, but not a thousandfold.
+fn budget(compressed: usize) -> usize {
+    compressed.saturating_mul(40).clamp(64_000_000, 1_500_000_000)
+}
+const TOO_LARGE: &str = "The file is too large to preview.";
 const DAMAGED: &str = "The ZIP archive is damaged.";
 
 fn slice(data: &[u8], start: u64, length: u64) -> Option<&[u8]> {
@@ -17,9 +22,9 @@ fn little(data: &[u8], at: usize, bytes: usize) -> Option<u64> {
     Some(data.get(at..at.checked_add(bytes)?)?.iter().rev().fold(0, |v, &b| v << 8 | u64::from(b)))
 }
 
-fn inflate(data: &[u8]) -> Result<Vec<u8>> {
-    decompress_to_vec_with_limit(data, MAX_INFLATED).map_err(|e| match e.status {
-        TINFLStatus::HasMoreOutput => Error::from("The file is too large to preview."),
+fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>> {
+    decompress_to_vec_with_limit(data, limit).map_err(|e| match e.status {
+        TINFLStatus::HasMoreOutput => Error::from(TOO_LARGE),
         _ => Error::from("The compressed data is damaged."),
     })
 }
@@ -33,7 +38,7 @@ pub fn is_gzip(data: &[u8]) -> bool {
 
 pub fn gunzip(data: &[u8]) -> Result<Vec<u8>> {
     let body = gzip_body(data).ok_or("The compressed data is damaged.")?;
-    inflate(body)
+    inflate(body, budget(data.len()))
 }
 fn gzip_body(data: &[u8]) -> Option<&[u8]> {
     let flags = *data.get(3)?;
@@ -62,12 +67,14 @@ pub struct Entry {
 pub struct Archive<'a> {
     data: &'a [u8],
     pub entries: Vec<Entry>,
+    /// How much more may be unpacked.
+    remaining: Cell<usize>,
 }
 
 impl<'a> Archive<'a> {
     pub fn open(data: &'a [u8]) -> Result<Self> {
         let entries = Self::directory(data).ok_or(DAMAGED)?;
-        Ok(Archive { data, entries })
+        Ok(Archive { data, entries, remaining: Cell::new(budget(data.len())) })
     }
 
     fn directory(data: &[u8]) -> Option<Vec<Entry>> {
@@ -131,11 +138,14 @@ impl<'a> Archive<'a> {
         if flags & 1 != 0 {
             return Err("The file is encrypted.".into());
         }
-        match e.method {
-            0 => Ok(body.to_vec()),
-            8 => inflate(body),
-            _ => Err("The ZIP archive uses an unsupported compression method.".into()),
-        }
+        let content = match e.method {
+            0 if body.len() <= self.remaining.get() => body.to_vec(),
+            0 => return Err(TOO_LARGE.into()),
+            8 => inflate(body, self.remaining.get())?,
+            _ => return Err("The ZIP archive uses an unsupported compression method.".into()),
+        };
+        self.remaining.set(self.remaining.get() - content.len());
+        Ok(content)
     }
     fn locate(&self, e: &Entry) -> Option<(u64, &'a [u8])> {
         let h = slice(self.data, e.offset, 30)?;

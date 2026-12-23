@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Checks zoom, move and rotate in the system's Quick Look.
+"""Checks the installed extension in the system's Quick Look.
+
+With CQL_SELF_TEST: zoom, move and rotate. Without: that the picture stays still.
 
 usage: verify_quicklook.py <quicklook-host> <file> <directory for pictures>
 
@@ -54,6 +56,18 @@ def change(a, b):
 
 frames = [states[n] for n in sorted(states)]
 changes = [change(a, b) for a, b in zip(frames, frames[1:])]
+if not expected:
+    # Pictures were taken 1, 3 and 6 seconds after opening. Only the window may
+    # have changed the scale before, while it grew.
+    last = frames[-3:]
+    starts = sum("Preparing a preview" in line for line in lines)
+    ok = len(frames) >= 3 and starts == 1 and all(state == last[0] for state in last)
+    ok = ok and not any("rotated" in c for c in changes)
+    ok = ok and abs(last[0]["magnification"] / frames[0]["magnification"] - 1) < 0.01
+    pictures = {"".join(images[n][i] for i in sorted(images[n])) for n in sorted(states)[-3:]}
+    ok = ok and len(pictures) == 1
+    print(f"{'ok  ' if ok else 'FAIL'} still: {len(frames)} frames, {len(pictures)} different pictures at 1, 3 and 6 s, opened {starts} time(s), changes: {changes}")
+    sys.exit(0 if ok else 1)
 ok = len(expected) == 5 and len(changes) == 5
 for (kind, how), got in zip(expected, changes):
     ok = ok and kind in got

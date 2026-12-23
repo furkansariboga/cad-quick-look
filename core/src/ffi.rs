@@ -1,16 +1,18 @@
-//! The border to C: the interface in `include/cad_core.h`, and the calls to
-//! the C++ library in `../brep`. All `unsafe` code of the crate is here.
+//! The border to C: the interface in `include/cad_core.h`. All `unsafe` code of the crate is here.
 //!
 //! Every function trusts its caller to follow the header: pointers are either
 //! null or valid, and handles are not used after they were freed.
 
 use crate::camera::{Camera, StandardView};
-use crate::model::{Error, LoadOptions, Model, Result};
+use crate::model::{Error, LoadOptions, Model};
 use crate::{load, raster};
 use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Runs `f`. A panic must not unwind into C.
 fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
@@ -240,123 +242,54 @@ pub unsafe extern "C" fn cql_camera_state(camera: *const CameraHandle, state: *m
     unsafe { state.write(result) };
 }
 
-#[derive(Clone, Copy)]
-pub enum BrepFormat {
-    Step = 0,
-    Iges = 1,
-    Brep = 2,
-}
-
-#[cfg(not(feature = "brep"))]
-pub fn load_brep(_: &[u8], _: &Path, _: BrepFormat, _: &LoadOptions) -> Result<Model> {
-    Err("This build can't read STEP, IGES and BREP files.".into())
-}
-
-#[cfg(feature = "brep")]
-pub use brep::load_brep;
-
-#[cfg(feature = "brep")]
-mod brep {
-    use super::*;
-    use crate::model::{Color, Group};
-
-    #[repr(C)]
-    struct BrepGroup {
-        first_index: u32,
-        index_count: u32,
-        has_color: u8,
-        rgba: [u8; 4],
-    }
-    #[repr(C)]
-    struct BrepMesh {
-        positions: *const f32,
-        normals: *const f32,
-        vertex_count: usize,
-        indices: *const u32,
-        index_count: usize,
-        groups: *const BrepGroup,
-        group_count: usize,
-        edges: *const f32,
-        edge_count: usize,
-        origin: [f64; 3],
-        owner: *mut c_void,
-    }
+/// Writing to a process that has ended gives an error, instead of a signal that
+/// ends this one too.
+pub fn ignore_closed_pipe(pipe: &impl AsRawFd) {
+    const F_SETNOSIGPIPE: c_int = 73;
     extern "C" {
-        fn cql_brep_load(
-            data: *const c_char,
-            size: usize,
-            path: *const c_char,
-            format: c_int,
-            max_triangles: usize,
-            cancelled: extern "C" fn(*mut c_void) -> bool,
-            context: *mut c_void,
-            mesh: *mut BrepMesh,
-            error: *mut *const c_char,
-        ) -> c_int;
-        fn cql_brep_free(mesh: *mut BrepMesh);
+        fn fcntl(file: c_int, command: c_int, ...) -> c_int;
     }
+    // SAFETY: the file descriptor is open, and this command takes one integer.
+    unsafe { fcntl(pipe.as_raw_fd(), F_SETNOSIGPIPE, 1 as c_int) };
+}
 
-    type Check<'a> = &'a dyn Fn() -> bool;
-    extern "C" fn is_cancelled(context: *mut c_void) -> bool {
-        // SAFETY: `load_brep` passes a pointer to a `Check` that outlives the call.
-        guard(true, || unsafe { (*context.cast::<Check>())() })
-    }
+#[derive(Clone, Copy)]
+struct Service {
+    start: extern "C" fn(*const c_char, u64, c_int, c_int) -> *mut c_void,
+    stop: extern "C" fn(*mut c_void),
+    max_seconds: f64,
+}
+static SERVICE: OnceLock<Service> = OnceLock::new();
 
-    /// # Safety
-    /// `data` is null, or points to `count` values.
-    unsafe fn copy<T: Copy>(data: *const T, count: usize) -> Vec<T> {
-        if data.is_null() || count == 0 {
-            Vec::new()
-        } else {
-            unsafe { std::slice::from_raw_parts(data, count) }.to_vec()
-        }
-    }
+#[no_mangle]
+pub extern "C" fn cql_use_reader(
+    start: extern "C" fn(*const c_char, u64, c_int, c_int) -> *mut c_void,
+    stop: extern "C" fn(*mut c_void),
+    max_seconds: f64,
+) {
+    let _ = SERVICE.set(Service { start, stop, max_seconds });
+}
+pub fn has_reader_service() -> bool {
+    SERVICE.get().is_some()
+}
+/// `None`: the core decides.
+pub fn reader_time_limit() -> Option<Duration> {
+    let seconds = SERVICE.get()?.max_seconds;
+    Duration::try_from_secs_f64(seconds).ok().filter(|d| !d.is_zero())
+}
 
-    pub fn load_brep(data: &[u8], path: &Path, format: BrepFormat, options: &LoadOptions) -> Result<Model> {
-        let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::from("The file can't be opened."))?;
-        let mut check: Check = options.cancelled;
-        // SAFETY: a C struct of numbers and pointers can be zero. The library
-        // fills it when it returns 0, and the slices are valid until it is freed.
-        unsafe {
-            let mut mesh: BrepMesh = std::mem::zeroed();
-            let mut error: *const c_char = std::ptr::null();
-            let status = cql_brep_load(
-                data.as_ptr().cast(),
-                data.len(),
-                path.as_ptr(),
-                format as c_int,
-                options.max_triangles,
-                is_cancelled,
-                (&raw mut check).cast(),
-                &mut mesh,
-                &mut error,
-            );
-            match status {
-                0 => {}
-                2 => return Err(Error::Cancelled),
-                _ if error.is_null() => return Err("The file can't be read.".into()),
-                _ => return Err(Error::Message(CStr::from_ptr(error).to_string_lossy().into_owned().into())),
-            }
-            let mut model = Model {
-                positions: copy(mesh.positions.cast(), mesh.vertex_count),
-                normals: copy(mesh.normals.cast(), mesh.vertex_count),
-                indices: copy(mesh.indices, mesh.index_count),
-                edges: copy(mesh.edges.cast(), mesh.edge_count),
-                groups: (0..mesh.group_count)
-                    .map(|i| &*mesh.groups.add(i))
-                    .map(|g| Group {
-                        color: (g.has_color != 0).then(|| Color::new(g.rgba[0], g.rgba[1], g.rgba[2], g.rgba[3])),
-                        first_index: g.first_index,
-                        index_count: g.index_count,
-                    })
-                    .collect(),
-                unit: "mm",
-                ..Model::default()
-            };
-            let origin = mesh.origin;
-            cql_brep_free(&mut mesh);
-            model.recenter(origin);
-            Ok(model)
-        }
+/// Ends the reader when it is dropped.
+pub struct RunningReader {
+    handle: *mut c_void,
+    stop: extern "C" fn(*mut c_void),
+}
+impl Drop for RunningReader {
+    fn drop(&mut self) {
+        (self.stop)(self.handle);
     }
+}
+pub fn start_reader(format: &CStr, max_triangles: usize, input: &impl AsRawFd, output: &impl AsRawFd) -> Option<RunningReader> {
+    let service = SERVICE.get()?;
+    let handle = (service.start)(format.as_ptr(), max_triangles as u64, input.as_raw_fd(), output.as_raw_fd());
+    (!handle.is_null()).then_some(RunningReader { handle, stop: service.stop })
 }

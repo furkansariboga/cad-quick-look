@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the Info.plist files of the app and its two extensions.
+"""Writes the Info.plist files of the app, its two extensions, and the service
+that each of them has for reading STEP, IGES and BREP files.
 
 usage: make-plists.py <version> <output directory>
 
@@ -7,6 +8,10 @@ The list of file types is needed in three places, so it is kept here once.
 """
 import plistlib
 import sys
+
+# Only shown in the About window.
+DEVELOPER = 'Furkan "Asil" Sarıboğa'
+YEAR = 2026  # of this version
 
 ID = "io.github.furkansariboga.CADQuickLook"
 
@@ -70,6 +75,7 @@ def main():
     app = common("CADQuickLook", ID, version, "APPL")
     app.update({
         "CFBundleIconFile": "AppIcon",
+        "NSHumanReadableCopyright": f"© {YEAR} {DEVELOPER}",
         "LSApplicationCategoryType": "public.app-category.utilities",
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
@@ -95,6 +101,10 @@ def main():
         "Thumbnail": extension("Thumbnail", version, "com.apple.quicklook.thumbnail", "ThumbnailProvider",
                                {"QLSupportedContentTypes": types, "QLThumbnailMinimumDimension": 16}),
     }
+    for name, owner in (("App", ID), ("Preview", f"{ID}.Preview"), ("Thumbnail", f"{ID}.Thumbnail")):
+        service = common("Reader", f"{owner}.Reader", version, "XPC!")
+        service["XPCService"] = {"ServiceType": "Application"}
+        plists[f"{name}Reader"] = service
     for name, content in plists.items():
         with open(f"{output}/{name}-Info.plist", "wb") as f:
             plistlib.dump(content, f)

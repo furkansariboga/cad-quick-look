@@ -2,6 +2,7 @@
 // opens CAD files in a window, and shows whether the extensions are active.
 #import <Cocoa/Cocoa.h>
 
+#import "CQLReaderService.h"
 #import "CQLViewerView.h"
 
 static NSString *const kPreviewExtension = @"io.github.furkansariboga.CADQuickLook.Preview";
@@ -37,6 +38,8 @@ static NSString *pluginkit(NSArray<NSString *> *arguments) {
     if (_windows.count == 0) [self showWelcome:nil];
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    for (NSWindow *window in app.windows)
+        if (window.miniaturized) return YES;  // brings it back
     if (!visible) [self showWelcome:nil];
     return NO;
 }
@@ -154,6 +157,24 @@ static NSString *pluginkit(NSArray<NSString *> *arguments) {
     [self updateStatus];
 }
 
+// The name and the year come from NSHumanReadableCopyright in Info.plist.
+- (void)showAbout:(id)sender {
+    NSMutableParagraphStyle *centered = [[NSMutableParagraphStyle alloc] init];
+    centered.alignment = NSTextAlignmentCenter;
+    NSDictionary *style = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:NSFont.smallSystemFontSize],
+        NSForegroundColorAttributeName : NSColor.secondaryLabelColor,
+        NSParagraphStyleAttributeName : centered
+    };
+    NSString *text = @"Free and open source, under the MIT License.\nSTEP, IGES and BREP files are read with Open CASCADE Technology (LGPL 2.1).\n";
+    NSMutableAttributedString *credits = [[NSMutableAttributedString alloc] initWithString:text attributes:style];
+    NSMutableDictionary *link = [style mutableCopy];
+    link[NSLinkAttributeName] = [NSURL URLWithString:@"https://github.com/furkansariboga/cad-quick-look"];
+    [credits appendAttributedString:[[NSAttributedString alloc] initWithString:@"github.com/furkansariboga/cad-quick-look" attributes:link]];
+    [NSApp activateIgnoringOtherApps:YES];
+    [NSApp orderFrontStandardAboutPanelWithOptions:@{NSAboutPanelOptionCredits : credits, NSAboutPanelOptionVersion : @""}];
+}
+
 - (void)openSettings:(id)sender {
     NSString *address = @"x-apple.systempreferences:com.apple.ExtensionsPreferences";
     if (@available(macOS 13, *)) address = @"x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
@@ -170,7 +191,7 @@ static NSMenu *makeMenu(void) {
         return item.submenu;
     };
     NSMenu *app = add(@"CAD Quick Look");
-    [app addItemWithTitle:@"About CAD Quick Look" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItemWithTitle:@"About CAD Quick Look" action:@selector(showAbout:) keyEquivalent:@""];
     [app addItemWithTitle:@"Quick Look Setup…" action:@selector(showWelcome:) keyEquivalent:@","];
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide CAD Quick Look" action:@selector(hide:) keyEquivalent:@"h"];
@@ -187,6 +208,7 @@ static NSMenu *makeMenu(void) {
 
 int main() {
     @autoreleasepool {
+        CQLUseReaderService(0);
         NSApplication *app = NSApplication.sharedApplication;
         AppDelegate *delegate = [[AppDelegate alloc] init];
         app.delegate = delegate;

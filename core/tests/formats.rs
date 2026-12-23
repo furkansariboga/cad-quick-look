@@ -77,6 +77,9 @@ fn obj() {
     let dir = std::env::temp_dir().join(format!("cad-core-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("box.mtl"), "newmtl red paint\nKd 1 0 0\nd 0.5\n").unwrap();
+    std::fs::write(dir.join("dot.obj"), fixtures::obj(false).replace("mtllib box", "mtllib ./box")).unwrap();
+    let dot = load(&dir.join("dot.obj"), &LoadOptions::default()).unwrap();
+    assert_eq!(colors(&dot), [Some([255, 0, 0, 128])]);
     std::fs::write(dir.join("a.obj"), fixtures::obj(false)).unwrap();
     let m = load(&dir.join("a.obj"), &LoadOptions::default());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -175,4 +178,44 @@ fn thumbnail() {
     assert_eq!(image[3], 0);
     let solid = image.iter().skip(3).step_by(4).filter(|&&a| a == 255).count();
     assert!((160 * 120 / 6..160 * 120 * 3 / 4).contains(&solid));
+}
+
+#[test]
+fn large_concave_polygon() {
+    // A comb: 1300 teeth, one unit wide and ten high, on a base that is one high.
+    let teeth = 1300;
+    let mut corners = vec![(0, -1), (2 * teeth, -1)];
+    for i in (0..teeth).rev() {
+        corners.extend([(2 * i + 2, 0), (2 * i + 1, 0), (2 * i + 1, 10), (2 * i, 10), (2 * i, 0)]);
+    }
+    corners.dedup();
+    let mut obj: String = corners.iter().map(|(x, y)| format!("v {x} {y} 0\n")).collect();
+    obj += "f";
+    (1..=corners.len()).for_each(|i| obj += &format!(" {i}"));
+    let m = read("a.obj", obj);
+    let area: f64 = m
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize].map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum();
+    near(area, f64::from(teeth) * 12.0, 1.0);
+}
+
+#[test]
+fn amf_objects_and_constellations_with_the_same_number() {
+    let mesh = "<mesh><vertices><vertex><coordinates><x>0</x><y>0</y><z>0</z></coordinates></vertex>\
+                <vertex><coordinates><x>1</x><y>0</y><z>0</z></coordinates></vertex>\
+                <vertex><coordinates><x>0</x><y>1</y><z>0</z></coordinates></vertex></vertices>\
+                <volume><triangle><v1>0</v1><v2>1</v2><v3>2</v3></triangle></volume></mesh>";
+    let instance = |x: i32| format!("<instance objectid=\"3\"><deltax>{x}</deltax></instance>");
+    let amf = format!(
+        "<amf><object id=\"1\">{mesh}</object><object id=\"2\">{mesh}</object><object id=\"3\">{mesh}</object>\
+         <constellation id=\"1\">{}</constellation><constellation id=\"2\">{}</constellation></amf>",
+        instance(5),
+        instance(9)
+    );
+    assert_eq!(read("a.amf", amf).triangle_count(), 4); // 1, 2, and 3 in two places
 }

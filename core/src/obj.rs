@@ -15,6 +15,7 @@ fn rest<'a>(words: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
 
 /// Colors only. The sandbox usually hides the material file, which is fine.
 fn read_materials(model: &Path, name: &str, materials: &mut Materials) {
+    let name = name.trim_start_matches("./");
     // Never leave the directory of the model.
     if name.is_empty() || name == ".." || name.contains(['/', '\\']) {
         return;

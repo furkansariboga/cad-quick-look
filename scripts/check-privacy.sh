@@ -3,8 +3,12 @@
 # that built it.
 set -euo pipefail
 found=0
+texts=("/Users/" "/home/" "$(id -un)@")
+# A short name such as "Mac" is also a part of ordinary words.
+host=$(hostname -s)
+[[ ${#host} -lt 6 ]] || texts+=("$host")
 while IFS= read -r -d '' file; do
-    for text in "/Users/" "/home/" "$(id -un)@" "$(hostname -s)"; do
+    for text in "${texts[@]}"; do
         if LC_ALL=C grep -aqF -- "$text" "$file"; then
             echo "$file contains \"$text\":" >&2
             strings -a - "$file" | grep -F -- "$text" | head -5 >&2

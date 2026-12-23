@@ -6,7 +6,7 @@ Reads STEP, IGES and BREP files. Copyright (c) OPEN CASCADE SAS. Licensed under
 the GNU Lesser General Public License 2.1 with an additional exception; see
 `OCCT-LGPL-2.1.txt` and `OCCT-LGPL-EXCEPTION.txt`.
 
-The library is linked statically and is not modified. Its source code is at
+The library is not modified. It is a part of `libCADReader.dylib` in the app. Its source code is at
 <https://github.com/Open-Cascade-SAS/OCCT/tree/V7_9_3>. To use your own changed
 version, change what `scripts/build-occt.sh` compiles and run `scripts/build.sh`:
 the complete source code of this app, and everything that is needed to link it

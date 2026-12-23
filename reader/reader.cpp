@@ -1,19 +1,42 @@
-// STEP, IGES and BREP files, through Open CASCADE Technology.
-#include "brep.h"
-
+// Reads STEP, IGES and BREP files, through Open CASCADE Technology:
+//
+//   cad-reader step|iges|brep <most triangles>  < file  > mesh
+//
+// This is a process of its own because damaged files can keep Open CASCADE busy
+// forever, or crash it. The caller, core/src/brep.rs, can end it at any time and
+// describes the output format.
+//
+// Without arguments it is an XPC service, because sandboxed extensions can't
+// start other processes. For each file, mac/shared/CQLReaderService.mm sends it
+// the same arguments and two pipes, and it starts the program above. The service
+// stays alive between files: macOS delays the next start of one that has ended.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <istream>
+#include <iterator>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <streambuf>
+#include <string>
+#include <thread>
 #include <vector>
 
+#include <fcntl.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <xpc/xpc.h>
 
 #include <BRepBndLib.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
@@ -28,7 +51,7 @@
 #include <Interface_Static.hxx>
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
-#include <Message_ProgressIndicator.hxx>
+#include <Message_ProgressRange.hxx>
 #include <OSD.hxx>
 #include <Poly_Polygon3D.hxx>
 #include <Poly_PolygonOnTriangulation.hxx>
@@ -58,52 +81,21 @@ namespace {
 struct LoadError {
     const char* message;  // static
 };
-struct Cancelled {};
-
-struct Options {
-    bool (*cancelled)(void*);
-    void* context;
-    size_t maxTriangles;
-    bool isCancelled() const { return cancelled && cancelled(context); }
-};
-
 struct Color {
     uint8_t r = 0, g = 0, b = 0, a = 255;
 };
 uint8_t colorByte(double unit) { return uint8_t(unit <= 0 ? 0 : unit >= 1 ? 255 : unit * 255 + 0.5); }
 
+struct Group {
+    uint32_t firstIndex, indexCount, hasColor;
+    uint8_t rgba[4];
+};
 struct Mesh {
     std::vector<float> positions, normals, edges;
     std::vector<uint32_t> indices;
-    std::vector<CQLBrepGroup> groups;
+    std::vector<Group> groups;
     double origin[3] = {0, 0, 0};
     size_t vertexCount() const { return positions.size() / 3; }
-};
-
-// The data exchange part of OCCT keeps global state.
-std::mutex& globalLock() {
-    static std::mutex m;
-    return m;
-}
-
-// Broken references in a file make OCCT read through null pointers. It can turn
-// the signal into an exception, which is what its own applications do. The
-// handlers are only in place while a file is being read.
-class SignalsAsExceptions {
-public:
-    SignalsAsExceptions() {
-        for (size_t i = 0; i < kCount; ++i) sigaction(kSignals[i], nullptr, &saved_[i]);
-        OSD::SetSignal(false);
-        for (size_t i = kKept; i < kCount; ++i) sigaction(kSignals[i], &saved_[i], nullptr);
-    }
-    ~SignalsAsExceptions() {
-        for (size_t i = 0; i < kKept; ++i) sigaction(kSignals[i], &saved_[i], nullptr);
-    }
-
-private:
-    static constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGSYS, SIGHUP, SIGINT, SIGQUIT};
-    static constexpr size_t kCount = 8, kKept = 5;  // the others are none of our business
-    struct sigaction saved_[kCount];
 };
 
 struct MemoryBuffer : std::streambuf {
@@ -121,25 +113,19 @@ struct MemoryBuffer : std::streambuf {
     pos_type seekpos(pos_type p, std::ios_base::openmode m) override { return seekoff(off_type(p), std::ios_base::beg, m); }
 };
 
-class CancelIndicator : public Message_ProgressIndicator {
-public:
-    explicit CancelIndicator(const Options& o) : options_(o) {}
-    Standard_Boolean UserBreak() override { return options_.isCancelled(); }
-    void Show(const Message_ProgressScope&, const Standard_Boolean) override {}
-
-private:
-    Options options_;
-};
-
 struct Style {
     bool hasColor = false;
     bool visible = true;
     Color color;
 };
 
+// Beyond this, a coordinate is a mistake or stands for "infinite".
+bool isUsable(const gp_Pnt& p) { return std::fabs(p.X()) < 1e12 && std::fabs(p.Y()) < 1e12 && std::fabs(p.Z()) < 1e12; }
+bool isUsable(const Bnd_Box& box) { return !box.IsVoid() && !box.IsOpen() && isUsable(box.CornerMin()) && isUsable(box.CornerMax()); }
+
 class Tessellator {
 public:
-    Tessellator(const Options& options, const gp_Pnt& origin) : options_(options) {
+    Tessellator(size_t maxTriangles, const gp_Pnt& origin) : maxTriangles_(maxTriangles) {
         origin.Coord(model_.origin[0], model_.origin[1], model_.origin[2]);
     }
 
@@ -148,7 +134,7 @@ public:
     std::unique_ptr<Mesh> finish() {
         if (triangles_.empty() && model_.edges.empty()) throw LoadError{"The file has no surfaces to show."};
         for (const auto& t : triangles_) {
-            CQLBrepGroup g;
+            Group g;
             g.hasColor = t.first >= 0;
             for (int k = 0; k < 4; ++k) g.rgba[k] = uint8_t(t.first >> (24 - 8 * k));
             g.firstIndex = uint32_t(model_.indices.size());
@@ -185,13 +171,14 @@ private:
     }
 
     void addFace(const TopoDS_Face& face, const Style& style) {
-        if (options_.isCancelled()) throw Cancelled{};
         TopLoc_Location location;
         const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(face, location);
         if (mesh.IsNull() || mesh->NbTriangles() == 0) return;
+        for (int i = 1; i <= mesh->NbNodes(); ++i)
+            if (!isUsable(mesh->Node(i))) return;  // part of an endless surface
         if (!mesh->HasNormals()) BRepLib_ToolTriangulatedShape::ComputeNormals(face, mesh);
         count_ += size_t(mesh->NbTriangles());
-        if (count_ > options_.maxTriangles || model_.vertexCount() + size_t(mesh->NbNodes()) >= UINT32_MAX)
+        if (count_ > maxTriangles_ || model_.vertexCount() + size_t(mesh->NbNodes()) >= UINT32_MAX)
             throw LoadError{"The model has too many triangles to preview."};
 
         const gp_Trsf& t = location.Transformation();
@@ -263,7 +250,7 @@ private:
         }
     }
 
-    Options options_;
+    size_t maxTriangles_;
     Mesh model_;
     std::map<int64_t, std::vector<uint32_t>> triangles_;  // by color, -1 is "none"
     TopTools_IndexedMapOfShape edges_;
@@ -277,7 +264,7 @@ struct Part {
 
 // STEP and IGES go through a document, because that is where the colors are.
 template <class Reader>
-void transfer(Reader& reader, std::vector<Part>& parts, const Handle(CancelIndicator)& progress) {
+void transfer(Reader& reader, std::vector<Part>& parts) {
     reader.SetColorMode(true);
     reader.SetNameMode(false);
     reader.SetLayerMode(true);  // hidden layers
@@ -286,10 +273,7 @@ void transfer(Reader& reader, std::vector<Part>& parts, const Handle(CancelIndic
     application->NewDocument("BinXCAF", document);
     std::unique_ptr<Handle(TDocStd_Document), void (*)(Handle(TDocStd_Document)*)> close(
         &document, [](Handle(TDocStd_Document)* d) { XCAFApp_Application::GetApplication()->Close(*d); });
-    if (!reader.Transfer(document, progress->Start())) {
-        if (progress->UserBreak()) throw Cancelled{};
-        throw LoadError{"The file has no geometry that can be shown."};
-    }
+    if (!reader.Transfer(document)) throw LoadError{"The file has no geometry that can be shown."};
     TDF_LabelSequence labels;
     XCAFDoc_DocumentTool::ShapeTool(document->Main())->GetFreeShapes(labels);
     for (TDF_LabelSequence::Iterator i(labels); i.More(); i.Next()) {
@@ -332,96 +316,226 @@ void addIgesColors(IGESCAFControl_Reader& reader, std::vector<Part>& parts) {
         }
 }
 
-std::unique_ptr<Mesh> read(const char* data, size_t size, const char* path, int format, const Options& options) {
-    Handle(CancelIndicator) progress = new CancelIndicator(options);
+std::unique_ptr<Mesh> read(int input, const std::string& format, size_t maxTriangles) {
     std::vector<Part> parts;
-    MemoryBuffer buffer(data, size);
+    std::string data;
+    if (format != "iges") {
+        char block[1 << 16];
+        for (ssize_t n; (n = ::read(input, block, sizeof block)) > 0;) data.append(block, size_t(n));
+    }
+    MemoryBuffer buffer(data.data(), data.size());
     std::istream stream(&buffer);
-    if (format == CQLBrepStep) {
+    if (format == "step") {
         STEPCAFControl_Reader reader;
         reader.SetGDTMode(false);
         reader.SetMatMode(false);
         reader.SetPropsMode(false);
         if (reader.ReadStream("model", stream) != IFSelect_RetDone) throw LoadError{"This is not a valid STEP file."};
-        transfer(reader, parts, progress);
-    } else if (format == CQLBrepIges) {
-        IGESCAFControl_Reader reader;
-        if (reader.ReadFile(path) != IFSelect_RetDone) throw LoadError{"This is not a valid IGES file."};
+        transfer(reader, parts);
+    } else if (format == "iges") {
+        IGESCAFControl_Reader reader;  // can only read files that have a name
+        if (reader.ReadFile(("/dev/fd/" + std::to_string(input)).c_str()) != IFSelect_RetDone) throw LoadError{"This is not a valid IGES file."};
         reader.SetReadVisible(true);
-        transfer(reader, parts, progress);
+        transfer(reader, parts);
         addIgesColors(reader, parts);
     } else {
         Part part;
         BRep_Builder builder;
         // At the end of a truncated file, OCCT waits forever for the next keyword.
         stream.exceptions(std::ios::failbit | std::ios::badbit);
-        static const char binary[] = "Open CASCADE Topology V";
-        size_t head = std::min<size_t>(size, 64);
-        bool isBinary = std::search(data, data + head, binary, binary + sizeof binary - 1) != data + head;
-        if (isBinary) BinTools::Read(part.shape, stream, progress->Start());
-        else BRepTools::Read(part.shape, stream, builder, progress->Start());
+        bool isBinary = data.substr(0, 64).find("Open CASCADE Topology V") != std::string::npos;
+        if (isBinary) BinTools::Read(part.shape, stream);
+        else BRepTools::Read(part.shape, stream, builder);
         if (part.shape.IsNull()) throw LoadError{"This is not a valid BREP file."};
         parts.push_back(part);
     }
-    if (progress->UserBreak()) throw Cancelled{};
 
     Bnd_Box box;
     for (const Part& p : parts) BRepBndLib::Add(p.shape, box, false);
     if (box.IsVoid()) throw LoadError{"The file has no surfaces to show."};
-    double x0, y0, z0, x1, y1, z1;
-    box.Get(x0, y0, z0, x1, y1, z1);
-    double diagonal = gp_Pnt(x0, y0, z0).Distance(gp_Pnt(x1, y1, z1));
-    if (!(diagonal > 0) || !std::isfinite(diagonal) || diagonal > 1e12) diagonal = 100;
+    if (!isUsable(box)) {  // leave out what has no end
+        box.SetVoid();
+        for (const Part& p : parts)
+            for (TopExp_Explorer f(p.shape, TopAbs_FACE); f.More(); f.Next()) {
+                Bnd_Box own;
+                BRepBndLib::Add(f.Current(), own, false);
+                if (isUsable(own)) box.Add(own);
+            }
+        if (box.IsVoid()) throw LoadError{"The surfaces in this file have no limits, so they can't be shown."};
+    }
+    gp_Pnt lo = box.CornerMin(), hi = box.CornerMax();
+    double diagonal = lo.Distance(hi);
 
     IMeshTools_Parameters parameters;
-    parameters.Deflection = diagonal * 0.0008;
+    parameters.Deflection = (diagonal > 0 ? diagonal : 100) * 0.0008;
     parameters.Angle = 0.3;
     parameters.InParallel = true;
-    Tessellator tessellator(options, gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2));
+    Tessellator tessellator(maxTriangles, gp_Pnt((lo.XYZ() + hi.XYZ()) / 2));
     for (const Part& p : parts) {
-        BRepMesh_IncrementalMesh mesher(p.shape, parameters, progress->Start());
-        if (progress->UserBreak()) throw Cancelled{};
+        BRepMesh_IncrementalMesh mesher(p.shape, parameters);
         tessellator.add(p.shape, p.styles);
     }
     return tessellator.finish();
 }
 
-}  // namespace
-
-int cql_brep_load(const char* data, size_t size, const char* path, int format, size_t maxTriangles,
-                  bool (*cancelled)(void*), void* context, CQLBrepMesh* mesh, const char** error) {
-    try {
-        std::lock_guard<std::mutex> lock(globalLock());
-        static const bool quiet = (Message::DefaultMessenger()->ChangePrinters().Clear(), true);
-        (void)quiet;
-        SignalsAsExceptions signals;
-        OCC_CATCH_SIGNALS
-        std::unique_ptr<Mesh> m = read(data, size, path, format, {cancelled, context, maxTriangles});
-        mesh->positions = m->positions.data();
-        mesh->normals = m->normals.data();
-        mesh->vertexCount = m->vertexCount();
-        mesh->indices = m->indices.data();
-        mesh->indexCount = m->indices.size();
-        mesh->groups = m->groups.data();
-        mesh->groupCount = m->groups.size();
-        mesh->edges = m->edges.data();
-        mesh->edgeCount = m->edges.size() / 6;
-        std::copy(m->origin, m->origin + 3, mesh->origin);
-        mesh->owner = m.release();
-        return CQLBrepOk;
-    } catch (const Cancelled&) {
-        return CQLBrepCancelled;
-    } catch (const LoadError& e) {
-        *error = e.message;
-    } catch (const std::bad_alloc&) {
-        *error = "The model is too large for the available memory.";
-    } catch (...) {  // Standard_Failure, and whatever else the library throws
-        *error = "The geometry in this file is damaged.";
+// Only the first result counts, and the process ends with it.
+class Output {
+public:
+    explicit Output(int file) : file_(file) {}
+    void fail(const char* message) {
+        if (used_.exchange(true)) return pause();
+        const uint32_t status = 1;
+        write(&status, sizeof status);
+        write(message, std::strlen(message));
+        _exit(1);
     }
-    return CQLBrepFailed;
+    void send(const Mesh& m) {
+        if (used_.exchange(true)) return pause();
+        const uint32_t status = 0;
+        write(&status, sizeof status);
+        const uint64_t counts[] = {m.vertexCount(), m.indices.size(), m.groups.size(), m.edges.size() / 6};
+        write(counts, sizeof counts);
+        write(m.origin, sizeof m.origin);
+        write(m.positions), write(m.normals), write(m.indices), write(m.groups), write(m.edges);
+        _exit(0);  // without cleaning up, which takes long for large models
+    }
+
+private:
+    template <class T>
+    void write(const std::vector<T>& v) { write(v.data(), v.size() * sizeof(T)); }
+    void write(const void* data, size_t size) {
+        const char* p = static_cast<const char*>(data);
+        while (size > 0) {
+            ssize_t n = ::write(file_, p, std::min<size_t>(size, 1 << 20));
+            if (n <= 0) _exit(2);
+            p += n, size -= size_t(n);
+        }
+    }
+    [[noreturn]] static void pause() {
+        for (;;) ::pause();
+    }
+    int file_;
+    std::atomic<bool> used_{false};
+};
+
+// Ends the process when nobody waits for it any more, and before it takes all
+// of the memory.
+void watch(Output& output, pid_t parent) {
+    uint64_t memory = 0;
+    size_t size = sizeof memory;
+    sysctlbyname("hw.memsize", &memory, &size, nullptr, 0);
+    for (;; usleep(100000)) {
+        if (getppid() != parent) _exit(2);
+        task_vm_info_data_t info;
+        mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, task_info_t(&info), &count) == KERN_SUCCESS && memory > 0 && info.phys_footprint > memory / 2)
+            output.fail("The model is too large for the available memory.");
+    }
 }
 
-void cql_brep_free(CQLBrepMesh* mesh) {
-    delete static_cast<Mesh*>(mesh->owner);
-    mesh->owner = nullptr;
+struct Job {
+    int input, output;
+    std::string format;
+    size_t maxTriangles;
+};
+
+[[noreturn]] void run(const Job& job) {
+    // Keep the output free of anything that the library may print.
+    dup2(open("/dev/null", O_WRONLY), STDOUT_FILENO);
+    Message::DefaultMessenger()->ChangePrinters().Clear();
+    static Output output(job.output);
+    std::thread(watch, std::ref(output), getppid()).detach();
+    // Broken references in a file make OCCT read through null pointers. It can
+    // turn the signal into an exception, and then often shows the rest.
+    OSD::SetSignal(false);
+    try {
+        OCC_CATCH_SIGNALS
+        output.send(*read(job.input, job.format, job.maxTriangles));
+    } catch (const LoadError& e) {
+        output.fail(e.message);
+    } catch (const std::bad_alloc&) {
+        output.fail("The model is too large for the available memory.");
+    } catch (...) {  // Standard_Failure, and whatever else the library throws
+        output.fail("The geometry in this file is damaged.");
+    }
+    _exit(2);
+}
+
+// OCCT is recursive, so deeply nested files need much stack.
+void start(Job job) {
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 512 << 20);
+    pthread_t thread;
+    auto body = [](void* j) -> void* { run(*static_cast<Job*>(j)); };
+    if (pthread_create(&thread, &attributes, body, new Job(std::move(job))) != 0) _exit(2);
+}
+
+// The program for one file is next to the service, and inherits its sandbox.
+pid_t spawnReader(const char* format, uint64_t maxTriangles, int input, int output) {
+    char path[PATH_MAX];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) != 0) return -1;
+    std::string program = path;
+    program = program.substr(0, program.rfind('/') + 1) + "cad-reader";
+    std::string count = std::to_string(maxTriangles);
+    char* const arguments[] = {&program[0], const_cast<char*>(format), &count[0], nullptr};
+    char* const environment[] = {nullptr};
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    posix_spawn_file_actions_adddup2(&files, input, STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&files, output, STDOUT_FILENO);
+    posix_spawn_file_actions_addopen(&files, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);  // no pipes of other files
+    pid_t process = -1;
+    if (posix_spawn(&process, program.c_str(), &files, &attributes, arguments, environment) != 0) process = -1;
+    posix_spawnattr_destroy(&attributes);
+    posix_spawn_file_actions_destroy(&files);
+    return process;
+}
+
+// Each connection is for one file. All handlers run on the main queue.
+void serve(xpc_connection_t client) {
+    __block pid_t process = 0;
+    xpc_connection_set_target_queue(client, dispatch_get_main_queue());
+    xpc_connection_set_event_handler(client, ^(xpc_object_t message) {
+        if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) {
+            // The client is done, or gave up. Nothing else could stop a hanging read.
+            if (process > 0) kill(process, SIGKILL);
+            return;
+        }
+        if (process != 0) return;
+        const char* format = xpc_dictionary_get_string(message, "format");
+        int input = xpc_dictionary_dup_fd(message, "input"), output = xpc_dictionary_dup_fd(message, "output");
+        process = format && input >= 0 && output >= 0 ? spawnReader(format, xpc_dictionary_get_uint64(message, "maxTriangles"), input, output) : -1;
+        close(input), close(output);
+        if (process > 0) {
+            xpc_transaction_begin();  // the service isn't idle until the process has ended
+            dispatch_source_t end = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, uintptr_t(process), DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+            dispatch_source_set_event_handler(end, ^{
+                waitpid(process, nullptr, 0);
+                process = -1;  // the number may belong to another process from now on
+                dispatch_source_cancel(end);
+                dispatch_release(end);
+                xpc_transaction_end();
+            });
+            dispatch_resume(end);
+        }
+        xpc_object_t reply = xpc_dictionary_create_reply(message);
+        xpc_dictionary_set_bool(reply, "started", process > 0);
+        xpc_connection_send_message(client, reply);
+        xpc_release(reply);
+    });
+    xpc_connection_resume(client);
+}
+
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) int cad_reader_main(int argc, char** argv) {
+    if (argc == 1) xpc_main(serve);
+    if (argc != 3) return 64;
+    start({STDIN_FILENO, dup(STDOUT_FILENO), argv[1], size_t(std::strtoull(argv[2], nullptr, 10))});
+    for (;;) pause();
 }

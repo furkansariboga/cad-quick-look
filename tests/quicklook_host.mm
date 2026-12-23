@@ -19,13 +19,18 @@ int main(int argc, char **argv) {
         NSString *type = nil;
         [url getResourceValue:&type forKey:NSURLTypeIdentifierKey error:nil];
         printf("type %s\n", type.UTF8String);
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 800, 600) styleMask:NSWindowStyleMaskTitled
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 400, 300) styleMask:NSWindowStyleMaskTitled
                                                          backing:NSBackingStoreBuffered defer:NO];
         window.ignoresMouseEvents = YES;  // a real mouse must not change the result
-        QLPreviewView *preview = [[QLPreviewView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) style:QLPreviewViewStyleNormal];
+        QLPreviewView *preview = [[QLPreviewView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) style:QLPreviewViewStyleNormal];
         window.contentView = preview;
         [window orderFrontRegardless];
         preview.previewItem = url;
+        // Finder's panel also grows when it opens.
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.3;
+            [window.animator setFrame:[window frameRectForContentRect:NSMakeRect(80, 80, 800, 600)] display:YES];
+        }];
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:argc > 2 ? atof(argv[2]) : 8];
         while (end.timeIntervalSinceNow > 0) {
             NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];

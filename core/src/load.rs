@@ -1,7 +1,7 @@
 use crate::builder::MeshBuilder;
 use crate::model::{Error, LoadOptions, Model, Result};
 use crate::zip::Archive;
-use crate::{amf, ffi, obj, off, ply, scan, stl, threemf, zip};
+use crate::{amf, brep, obj, off, ply, scan, stl, threemf, zip};
 use std::path::Path;
 
 const MAX_FILE_SIZE: u64 = 2_000_000_000;
@@ -52,15 +52,15 @@ pub fn load_bytes(mut data: Vec<u8>, path: &Path, options: &LoadOptions) -> Resu
 
     // Wrong extensions are common enough to look at the content first.
     let starts = |within: usize, text: &[u8]| scan::find(&data[..data.len().min(within)], text).is_some();
-    let brep = match &kind[..] {
-        _ if starts(1024, b"ISO-10303-21") => Some(ffi::BrepFormat::Step),
-        "step" | "stp" | "stpz" | "p21" => Some(ffi::BrepFormat::Step),
-        "iges" | "igs" => Some(ffi::BrepFormat::Iges),
-        "brep" | "brp" => Some(ffi::BrepFormat::Brep),
+    let format = match &kind[..] {
+        _ if starts(1024, b"ISO-10303-21") => Some(brep::Format::Step),
+        "step" | "stp" | "stpz" | "p21" => Some(brep::Format::Step),
+        "iges" | "igs" => Some(brep::Format::Iges),
+        "brep" | "brp" => Some(brep::Format::Brep),
         _ => None,
     };
-    if let Some(format) = brep {
-        return ffi::load_brep(&data, path, format, options);
+    if let Some(format) = format {
+        return brep::load(&data, format, options);
     }
     let mut mesh = MeshBuilder::new(options);
     match &kind[..] {

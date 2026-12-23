@@ -190,3 +190,20 @@ fn picking() {
     c.zoom(5.0, 0.0, 0.0);
     near(c.pivot(&m, 5.0, 9.0)[1], -1.5);
 }
+
+#[test]
+fn long_part_seen_from_its_end_can_be_enlarged() {
+    for width in [900.0, 300.0] {
+        for size in [[3000.0, 1.0, 1.0], [1.0, 3000.0, 1.0], [1.0, 1.0, 3000.0]] {
+            for view in VIEWS {
+                let mut c = Camera::default();
+                c.set_viewport(width, 640.0);
+                c.set_model(size, false);
+                c.set_standard_view(view);
+                let before = c.half_height();
+                (0..12).for_each(|_| c.zoom(1.4, 0.0, 0.0));
+                near(before / c.half_height(), 1.4f64.powi(12));
+            }
+        }
+    }
+}

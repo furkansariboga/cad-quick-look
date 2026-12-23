@@ -2,6 +2,7 @@
 #import <Quartz/Quartz.h>
 #import <os/log.h>
 
+#import "CQLReaderService.h"
 #import "CQLViewerView.h"
 
 // Named in Info.plist.
@@ -9,6 +10,10 @@
 @end
 
 @implementation PreviewViewController
+
++ (void)initialize {
+    if (self == PreviewViewController.class) CQLUseReaderService(0);
+}
 
 - (void)loadView {
     self.view = [[CQLViewerView alloc] initWithFrame:NSMakeRect(0, 0, 900, 640)];

@@ -13,6 +13,13 @@
 #include <zlib.h>
 
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRep_Builder.hxx>
+#include <Geom_Plane.hxx>
+#include <Precision.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Face.hxx>
+#include <gp_Pln.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -21,6 +28,7 @@
 #include <BRepTools.hxx>
 #include <BinTools.hxx>
 #include <IGESCAFControl_Writer.hxx>
+#include <IGESData_IGESModel.hxx>
 #include <Interface_Static.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <TDocStd_Document.hxx>
@@ -97,16 +105,39 @@ int main(int argc, char** argv) {
     STEPCAFControl_Writer step;
     ok = ok && step.Transfer(document, STEPControl_AsIs) && step.Write((base + "bracket.step").c_str()) == IFSelect_RetDone;
     IGESCAFControl_Writer iges;
+    Interface_Static::SetCVal("write.iges.header.author", "CAD Quick Look");  // not the user's name
+    iges.Model()->ApplyStatic("author");
     ok = ok && iges.Transfer(document) && iges.Write((base + "bracket.igs").c_str());
     ok = ok && BRepTools::Write(whole, (base + "bracket.brep").c_str());
     ok = ok && BinTools::Write(whole, (base + "bracket-binary.brep").c_str());
     if (!ok) return 1;
 
-    std::ifstream in(base + "bracket.step", std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), {});
-    gzFile gz = gzopen((base + "bracket.stpz").c_str(), "wb");
-    gzwrite(gz, text.data(), unsigned(text.size()));
-    gzclose(gz);
+    for (const char* names : {"bracket.step\0bracket.stpz", "bracket.igs\0packed.igs"}) {
+        std::ifstream in(base + names, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), {});
+        gzFile gz = gzopen((base + (names + std::strlen(names) + 1)).c_str(), "wb");
+        gzwrite(gz, text.data(), unsigned(text.size()));
+        gzclose(gz);
+    }
+
+    // Unusual files, for tests: a box in 10000 groups, and one next to a face without end.
+    {
+        BRep_Builder builder;
+        TopoDS_Shape box = BRepPrimAPI_MakeBox(10., 20., 30.).Shape(), nested = box;
+        for (int i = 0; i < 10000; ++i) {
+            TopoDS_Compound outer;
+            builder.MakeCompound(outer);
+            builder.Add(outer, nested);
+            nested = outer;
+        }
+        BRepTools::Write(nested, (base + "nested.brep").c_str());
+        TopoDS_Compound both;
+        builder.MakeCompound(both);
+        builder.Add(both, box);
+        Handle(Geom_Plane) plane = new Geom_Plane(gp_Pln());
+        builder.Add(both, BRepBuilderAPI_MakeFace(plane, 0., Precision::Infinite(), 0., 10., 1e-7).Face());
+        BRepTools::Write(both, (base + "endless.brep").c_str());
+    }
 
     // The mesh formats, from what the core makes of the STEP file.
     CQLModel* model;

@@ -14,3 +14,4 @@ _cql_model_free
 _cql_model_load
 _cql_model_thumbnail
 _cql_model_view
+_cql_use_reader

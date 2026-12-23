@@ -172,3 +172,52 @@ fn limits() {
     let stop = LoadOptions { cancelled: &|| true, ..LoadOptions::default() };
     assert_eq!(load_bytes(fixtures::stl(), Path::new("a.stl"), &stop).unwrap_err(), Error::Cancelled);
 }
+
+#[test]
+fn parts_of_an_archive_share_one_limit() {
+    // Each part is fine alone, but together they need far more than the file size justifies.
+    let filler = " ".repeat(30_000_000);
+    let part = format!("<model><resources><object id=\"5\">{}</object></resources>{filler}</model>", fixtures::mesh_3mf(""));
+    let package = |count: usize| {
+        let components: String = (0..count).map(|i| format!("<component objectid=\"5\" path=\"/3D/{i}.model\"/>")).collect();
+        let root = format!("<model><resources><object id=\"1\"><components>{components}</components></object></resources><build><item objectid=\"1\"/></build></model>");
+        let names: Vec<String> = (0..count).map(|i| format!("3D/{i}.model")).collect();
+        let mut members = vec![("_rels/.rels", fixtures::RELATIONSHIPS), ("3D/root.model", root.as_bytes())];
+        members.extend(names.iter().map(|n| (&n[..], part.as_bytes())));
+        fixtures::zip(&members, true)
+    };
+    assert_eq!(read("a.3mf", package(1)).unwrap().triangle_count(), 12);
+    assert!(read("a.3mf", package(4)).unwrap_err().to_string().contains("too large"));
+}
+
+#[test]
+fn long_thin_triangles_are_drawn_quickly() {
+    // The bounding box of each one covers most of the picture.
+    let mut obj = String::new();
+    for i in 0..1500 {
+        let a = f64::from(i) * 0.0042;
+        let (x, y) = (a.cos(), a.sin());
+        obj += &format!("v {x} {y} 0\nv {} {} 2\nv {} {} 2\nf -3 -2 -1\n", x + 0.002, y, x, y + 0.002);
+    }
+    let m = read("a.obj", obj).unwrap();
+    let start = std::time::Instant::now();
+    let picture = raster::render(&m, 1024, 1024);
+    assert!(start.elapsed().as_secs_f64() < 3.0, "{:?}", start.elapsed());
+    assert!(picture.chunks(4).filter(|p| p[3] > 0).count() > 10_000);
+}
+
+#[test]
+fn polygon_that_is_too_tangled_to_cut() {
+    // Crosses itself everywhere. Only the time matters.
+    let n = 60_000u32;
+    let mut obj = String::new();
+    for i in 0..n {
+        let a = f64::from(i.wrapping_mul(7919) % n) * 1e-3;
+        obj += &format!("v {} {} 0\n", a.sin() * a, a.cos() * a);
+    }
+    obj += "f";
+    (1..=n).for_each(|i| obj += &format!(" {i}"));
+    let start = std::time::Instant::now();
+    let _ = read("a.obj", obj);
+    assert!(start.elapsed().as_secs() < 30);
+}

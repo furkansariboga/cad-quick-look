@@ -112,6 +112,12 @@ int main(int argc, char **argv) {
         }
         CHECK(load([samples stringByAppendingPathComponent:@"bracket.step"]) == nil);
         NSDictionary *fitted = viewer.cameraState, *s;
+        // Nothing moves until the user does something.
+        NSBitmapImageRep *before = picture([samples stringByAppendingString:@"/view-still.png"]);
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:3]];
+        CHECK([viewer.cameraState isEqual:fitted]);
+        NSBitmapImageRep *after = picture([samples stringByAppendingString:@"/view-still.png"]);
+        CHECK([before.TIFFRepresentation isEqual:after.TIFFRepresentation]);
 
         drag(80, 30, 0);
         CHECK(turned(fitted) && !zoomed(fitted));
@@ -164,6 +170,9 @@ int main(int argc, char **argv) {
         [viewer setFrameSize:NSMakeSize(200, 120)];  // a Finder column
         [viewer setFrameSize:NSMakeSize(600, 400)];
         CHECK(load(@"/nonexistent/a.step") != nil);
+        [viewer setFrameSize:NSMakeSize(610, 410)];
+        for (NSView *v in viewer.subviews)
+            if ([v isKindOfClass:NSVisualEffectView.class]) CHECK(v.hidden);  // no tools on top of the message
     }
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures != 0;

@@ -10,4 +10,4 @@ CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f%s\x1f%s' \
     "--remap-path-prefix=$root/=" \
     "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/=crates/" \
     "--remap-path-prefix=$sysroot/=rust/")
-exec "${CARGO:-cargo}" build --quiet --release --locked --features brep --target "$1" --target-dir "$2"
+exec "${CARGO:-cargo}" build --quiet --release --locked --target "$1" --target-dir "$2"
