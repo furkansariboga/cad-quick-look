@@ -5,7 +5,7 @@
 Select a CAD file in Finder, press Space, and look at it in 3D. Zoom, move and
 rotate it with a mouse or a trackpad. Free and open source.
 
-![A STEP file in the preview](docs/preview.jpg)
+![A machine part from a STEP file, in the isometric view](docs/preview.png)
 
 [Türkçe](#türkçe)
 
