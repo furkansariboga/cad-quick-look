@@ -48,7 +48,7 @@ New macOS versions show these formats with Apple's own viewer, which goes before
 other apps. To use CAD Quick Look for them, open the app and turn on **Also use
 CAD Quick Look for STL, OBJ and PLY**. This turns Apple's viewer off for your
 user account. Apple's viewer also shows USD files, which then use an older
-viewer. You can switch back at any time.
+viewer from Apple. To undo this, open the app and turn the switch off.
 
 ## Controls
 
@@ -148,3 +148,5 @@ açıp kapatın ya da fare tekerleğini çevirin. Çift tıklama tüm modeli gö
 
 macOS 26 ve sonrasında STL, OBJ ve PLY dosyalarını Apple'ın kendi görüntüleyicisi
 açar. Bunlar için de CAD Quick Look kullanmak isterseniz uygulamadaki seçeneği açın.
+Bu seçenek açıkken USD dosyaları Apple'ın daha eski görüntüleyicisiyle açılır. Geri
+almak için aynı seçeneği kapatın.
