@@ -162,7 +162,8 @@ Report problems in the [issues](../../issues), or write to furkansaribogaci@gmai
 under the LGPL 2.1 with an exception, and some Rust libraries. See
 [third_party/NOTICES.md](third_party/NOTICES.md). Open CASCADE is part of
 `Contents/Frameworks/libCADReader.dylib` in the app. To use a changed version, build it with
-`scripts/build-occt.sh` and `scripts/build.sh`, or replace that library.
+`scripts/build-occt.sh` and `scripts/build.sh`, or replace that library. Its source
+code is also attached to the [releases](../../releases).
 
 ## Türkçe
 

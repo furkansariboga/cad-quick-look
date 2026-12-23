@@ -21,6 +21,10 @@ cmake -S . -B build/release -G "$generator" -DCMAKE_BUILD_TYPE=Release -DCMAKE_P
 cmake --build build/release --parallel "$(sysctl -n hw.ncpu)"
 [[ "${1:-}" == --no-test ]] || ctest --test-dir build/release --output-on-failure --parallel 4
 
+rust=$(rustc --version | cut -d' ' -f2)
+grep -qxF "## The Rust standard library $rust" third_party/NOTICES.md ||
+    echo "Before you publish this build, run scripts/make-notices.py: the notices are for another version than Rust $rust." >&2
+
 rm -rf dist
 scripts/package.sh build/release dist
 

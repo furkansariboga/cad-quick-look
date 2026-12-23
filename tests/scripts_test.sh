@@ -29,6 +29,39 @@ find "$app" -type f -perm +111 | while read -r program; do
     [[ "$(lipo -archs "$program")" == "$(lipo -archs "$build/libCADCore.dylib")" ]] || fail "architectures of $program"
 done
 
+# The app has every license and notice that it needs.
+licenses="$app/Contents/Resources/Licenses"
+cmp -s "$scripts/../LICENSE" "$licenses/LICENSE.txt" || fail "our license"
+grep -q "Version 2.1, February 1999" "$licenses/OCCT-LGPL-2.1.txt" || fail "the LGPL"
+grep -q "END OF TERMS AND CONDITIONS" "$licenses/OCCT-LGPL-2.1.txt" || fail "the LGPL is not complete"
+grep -qi "exception" "$licenses/OCCT-LGPL-EXCEPTION.txt" || fail "the exception of Open CASCADE"
+while IFS= read -r text; do
+    grep -qF -- "$text" "$licenses/NOTICES.md" || fail "no notice with: $text"
+done <<'END'
+Copyright (c) OPEN CASCADE SAS
+occt-7.9.3.tar.gz
+Copyright (C) 2018 GUMIX - Marcin Sokalski
+Copyright (c) 1991, 2000, 2001 by Lucent Technologies.
+Copyright (c) 1993 The Regents of the University of California.
+Free Software Foundation, Inc.
+As a special exception, you may create a larger work
+Copyright (c) 2001-2004 Unicode, Inc.
+The Rust standard library
+UNICODE LICENSE V3
+LLVM Exceptions to the Apache 2.0 License
+### addr2line
+### cfg-if
+### gimli
+### hashbrown
+### libc
+### memchr
+### object
+### rustc-demangle
+END
+awk -F'"' '/^name/ { name = $2 } /^version/ { version = $2 } /^source/ { print "### " name " " version }' "$scripts/../core/Cargo.lock" |
+    while IFS= read -r text; do grep -qxF -- "$text" "$licenses/NOTICES.md" || fail "no notice for the crate ${text#\#\#\# }"; done
+grep -qaF "OPEN CASCADE SAS, under the GNU LGPL 2.1" "$app/Contents/MacOS/CADQuickLook" || fail "Open CASCADE in the About window"
+
 # Installing, also over itself.
 installed="$work/home/Applications/CAD Quick Look.app"
 HOME="$work/home" "$scripts/install.sh" "$app" >/dev/null || fail "install.sh"

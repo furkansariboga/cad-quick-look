@@ -166,14 +166,21 @@ static NSString *pluginkit(NSArray<NSString *> *arguments) {
         NSForegroundColorAttributeName : NSColor.secondaryLabelColor,
         NSParagraphStyleAttributeName : centered
     };
-    NSString *text = @"Free and open source, under the MIT License.\nSTEP, IGES and BREP files are read with Open CASCADE Technology (LGPL 2.1).\n";
+    NSString *text = @"Free and open source, under the MIT License.\n\nSTEP, IGES and BREP files are read with Open CASCADE Technology, Copyright (c) OPEN CASCADE SAS, under the GNU LGPL 2.1 with an exception.\n";
     NSMutableAttributedString *credits = [[NSMutableAttributedString alloc] initWithString:text attributes:style];
     NSMutableDictionary *link = [style mutableCopy];
     link[NSLinkAttributeName] = [NSURL URLWithString:@"https://github.com/furkansariboga/cad-quick-look"];
+    NSMutableDictionary *licenses = [style mutableCopy];
+    licenses[NSLinkAttributeName] = [self licenseFolder];
+    [credits appendAttributedString:[[NSAttributedString alloc] initWithString:@"Show all licenses" attributes:licenses]];
+    [credits appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n" attributes:style]];
     [credits appendAttributedString:[[NSAttributedString alloc] initWithString:@"github.com/furkansariboga/cad-quick-look" attributes:link]];
     [NSApp activateIgnoringOtherApps:YES];
     [NSApp orderFrontStandardAboutPanelWithOptions:@{NSAboutPanelOptionCredits : credits, NSAboutPanelOptionVersion : @""}];
 }
+
+- (NSURL *)licenseFolder { return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"Licenses" isDirectory:YES]; }
+- (void)showLicenses:(id)sender { [NSWorkspace.sharedWorkspace openURL:[self licenseFolder]]; }
 
 - (void)openSettings:(id)sender {
     NSString *address = @"x-apple.systempreferences:com.apple.ExtensionsPreferences";
@@ -192,6 +199,7 @@ static NSMenu *makeMenu(void) {
     };
     NSMenu *app = add(@"CAD Quick Look");
     [app addItemWithTitle:@"About CAD Quick Look" action:@selector(showAbout:) keyEquivalent:@""];
+    [app addItemWithTitle:@"Show Licenses" action:@selector(showLicenses:) keyEquivalent:@""];
     [app addItemWithTitle:@"Quick Look Setup…" action:@selector(showWelcome:) keyEquivalent:@","];
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide CAD Quick Look" action:@selector(hide:) keyEquivalent:@"h"];

@@ -7,7 +7,7 @@ set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
-project(CADQuickLook VERSION 1.0.0 LANGUAGES C CXX OBJCXX)
+project(CADQuickLook VERSION 1.0.1 LANGUAGES C CXX OBJCXX)
 
 option(CQL_DIAGNOSTICS "The preview extension logs what it shows. Only for tests." OFF)
 option(CQL_SELF_TEST "With CQL_DIAGNOSTICS: it also moves the model by itself." OFF)
