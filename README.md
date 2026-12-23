@@ -120,6 +120,10 @@ itself, to check zoom, move and rotate.
 macOS 10.15 is the build target, but no test has run on a 10.15 machine yet.
 Reports are welcome.
 
+## Contact
+
+Report problems in the [issues](../../issues), or write to furkansaribogaci@gmail.com.
+
 ## License
 
 [MIT](LICENSE). The app includes [Open CASCADE Technology](https://dev.opencascade.org)
@@ -150,3 +154,5 @@ macOS 26 ve sonrasında STL, OBJ ve PLY dosyalarını Apple'ın kendi görüntü
 açar. Bunlar için de CAD Quick Look kullanmak isterseniz uygulamadaki seçeneği açın.
 Bu seçenek açıkken USD dosyaları Apple'ın daha eski görüntüleyicisiyle açılır. Geri
 almak için aynı seçeneği kapatın.
+
+**İletişim:** [Issues](../../issues) sayfası veya furkansaribogaci@gmail.com
