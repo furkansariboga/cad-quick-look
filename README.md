@@ -52,6 +52,8 @@ To update:
 brew upgrade --cask cad-quick-look
 ```
 
+Open the app once after each upgrade too. The preview may not work before that.
+
 To uninstall, first turn off the switch for STL, OBJ and PLY in the app, if you
 turned it on. This gives these files back to Apple's viewer. Then run:
 
@@ -191,7 +193,8 @@ Uygulama Apple tarafından onaylanmış (notarized) değildir.
 karantina işaretini bu uygulamadan kaldırır, bu yüzden Gatekeeper onu denetlemez.
 Bunu istemiyorsanız zip dosyasını kullanın.
 
-- Güncelleme: `brew upgrade --cask cad-quick-look`
+- Güncelleme: `brew upgrade --cask cad-quick-look`. Her güncellemeden sonra da uygulamayı
+  bir kez açın, yoksa önizleme çalışmayabilir.
 - Kaldırma: STL, OBJ ve PLY seçeneğini açtıysanız önce uygulamada kapatın. Böylece bu
   dosyalar Apple'ın görüntüleyicisine geri döner. Sonra
   `brew uninstall --cask cad-quick-look` komutunu çalıştırın.
