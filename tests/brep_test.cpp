@@ -85,7 +85,7 @@ static void valid(const std::string& samples) {
     checkBracket(samples + "/bracket.brep", false);
     checkBracket(samples + "/bracket-binary.brep", false);
     CQLModel* m;
-    for (const char* name : {"/nested.brep", "/endless.brep"}) {
+    for (const char* name : {"/nested.brep", "/endless.brep", "/endless-edge.brep"}) {
         CHECK(load(samples + name, &m) == CQLLoaded);
         if (!m) continue;
         CQLModelView v;

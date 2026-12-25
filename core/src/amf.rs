@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const MAX_DEPTH: usize = 32;
 const MAX_INSTANCES: usize = 200_000;
+const TOO_COMPLEX: &str = "The AMF file is too complex to preview.";
 
 #[derive(Default)]
 struct Volume {
@@ -64,6 +65,7 @@ fn parse(data: &[u8], mesh: &mut MeshBuilder) -> Result<Document> {
     let mut corners = [u32::MAX; 3];
     let mut value = 0.0;
     let mut count = 0u64;
+    let mut instances = 0;
     mesh.unit = "mm";
     while let Some(node) = xml.next()? {
         count += 1;
@@ -78,6 +80,12 @@ fn parse(data: &[u8], mesh: &mut MeshBuilder) -> Result<Document> {
             }
             Node::Start(e) => {
                 value = 0.0;
+                if matches!(e.name(), b"volume" | b"instance") {
+                    instances += 1;
+                    if instances > MAX_INSTANCES {
+                        return Err(TOO_COMPLEX.into());
+                    }
+                }
                 let id = e.integer("id").unwrap_or(-1);
                 match e.name() {
                     b"amf" => {
@@ -170,6 +178,13 @@ fn parse(data: &[u8], mesh: &mut MeshBuilder) -> Result<Document> {
             }
         }
     }
+    for o in doc.objects.values_mut() {
+        let count = o.vertices.len();
+        for v in &mut o.volumes {
+            v.triangles.retain(|t| t.iter().all(|&i| (i as usize) < count));
+        }
+        o.volumes.retain(|v| !v.triangles.is_empty());
+    }
     Ok(doc)
 }
 
@@ -177,8 +192,9 @@ impl Document {
     fn place(&mut self, id: i64, t: &Transform, depth: usize, mesh: &mut MeshBuilder) -> Result<()> {
         self.instances += 1;
         if depth > MAX_DEPTH || self.instances > MAX_INSTANCES {
-            return Err("The AMF file is too complex to preview.".into());
+            return Err(TOO_COMPLEX.into());
         }
+        mesh.check()?;
         let children: Vec<(i64, Transform)> =
             self.constellations.get(&id).into_iter().flatten().map(|i| (i.object, i.transform().then(t))).collect();
         for (object, t) in children {
@@ -192,7 +208,7 @@ impl Document {
         for v in &o.volumes {
             let material = v.material.and_then(|m| self.materials.get(&m).copied());
             let color = v.color.or(material).or(o.color).map(|c| mesh.add_color(c));
-            for f in v.triangles.iter().filter(|f| f.iter().all(|&i| (i as usize) < o.vertices.len())) {
+            for f in &v.triangles {
                 mesh.add_triangle(f.map(|i| base + i), color)?;
             }
         }

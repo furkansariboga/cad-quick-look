@@ -6,6 +6,9 @@ use crate::model::Model;
 /// Pixels per output pixel, in each direction.
 const SCALE: usize = 2;
 const MAX_SIZE: u32 = 2048;
+/// The most pixels to look at. Nobody can see the difference in a model with
+/// more layers than that, and the picture must not take forever.
+const MAX_WORK: usize = 400_000_000;
 const DEFAULT_COLOR: [u8; 3] = [168, 178, 190];
 
 struct Canvas {
@@ -13,6 +16,8 @@ struct Canvas {
     height: usize,
     color: Vec<[u8; 4]>,
     depth: Vec<f32>,
+    /// The pixels that were looked at, see `MAX_WORK`.
+    work: usize,
 }
 
 /// x and y in pixels, and the depth toward the viewer.
@@ -32,6 +37,9 @@ impl Canvas {
         };
         let columns = range(0, self.width);
         for y in range(1, self.height) {
+            if self.work > MAX_WORK {
+                return;
+            }
             let py = y as f64 + 0.5;
             // The part of the row that is inside of all three sides. One pixel
             // more on both ends leaves the exact decision to the test below.
@@ -46,7 +54,9 @@ impl Canvas {
                     hi = hi.min(zero + 1.5);
                 }
             }
-            for x in lo as usize..(hi.ceil() as usize).min(columns.end) {
+            let row = lo as usize..(hi.ceil() as usize).min(columns.end);
+            self.work += row.len() + 1;
+            for x in row {
                 let px = x as f64 + 0.5;
                 let w0 = ((p[1][0] - px) * (p[2][1] - py) - (p[2][0] - px) * (p[1][1] - py)) / area;
                 let w1 = ((p[2][0] - px) * (p[0][1] - py) - (p[0][0] - px) * (p[2][1] - py)) / area;
@@ -68,6 +78,10 @@ impl Canvas {
 
     fn line(&mut self, a: Point, b: Point, bias: f64) {
         let steps = (b[0] - a[0]).abs().max((b[1] - a[1]).abs()).ceil().clamp(1.0, 10_000.0);
+        self.work += 4 * steps as usize;
+        if self.work > MAX_WORK {
+            return;
+        }
         for s in 0..=steps as usize {
             let t = s as f64 / steps;
             let [x, y, z] = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
@@ -89,7 +103,7 @@ impl Canvas {
 pub fn render(model: &Model, width: u32, height: u32) -> Vec<u8> {
     let (out_width, out_height) = (width.clamp(1, MAX_SIZE) as usize, height.clamp(1, MAX_SIZE) as usize);
     let (w, h) = (out_width * SCALE, out_height * SCALE);
-    let mut canvas = Canvas { width: w, height: h, color: vec![[0; 4]; w * h], depth: vec![f32::NEG_INFINITY; w * h] };
+    let mut canvas = Canvas { width: w, height: h, color: vec![[0; 4]; w * h], depth: vec![f32::NEG_INFINITY; w * h], work: 0 };
 
     let mut camera = Camera::default();
     camera.set_model(model.size, model.y_up);

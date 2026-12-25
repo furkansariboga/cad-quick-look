@@ -126,10 +126,8 @@ impl<'a> Archive<'a> {
     }
 
     /// Ignores case and a leading slash, like the packages that programs write.
-    pub fn find(&self, name: &str) -> Option<usize> {
-        let normalize = |s: &str| s.replace('\\', "/").trim_start_matches('/').to_lowercase();
-        let wanted = normalize(name);
-        self.entries.iter().position(|e| normalize(&e.name) == wanted)
+    pub fn normalize(name: &str) -> String {
+        name.replace('\\', "/").trim_start_matches('/').to_lowercase()
     }
 
     pub fn read(&self, entry: usize) -> Result<Vec<u8>> {
@@ -138,18 +136,42 @@ impl<'a> Archive<'a> {
         if flags & 1 != 0 {
             return Err("The file is encrypted.".into());
         }
+        let remaining = self.remaining.get();
+        if body.len() > remaining {
+            return Err(TOO_LARGE.into());
+        }
         let content = match e.method {
-            0 if body.len() <= self.remaining.get() => body.to_vec(),
-            0 => return Err(TOO_LARGE.into()),
-            8 => inflate(body, self.remaining.get())?,
+            0 => body.to_vec(),
+            8 => inflate(body, remaining)?,
             _ => return Err("The ZIP archive uses an unsupported compression method.".into()),
         };
-        self.remaining.set(self.remaining.get() - content.len());
+        // Data that unpacks to nothing takes time too.
+        self.remaining.set(remaining - content.len().max(body.len()));
         Ok(content)
     }
     fn locate(&self, e: &Entry) -> Option<(u64, &'a [u8])> {
         let h = slice(self.data, e.offset, 30)?;
         let start = e.offset + 30 + little(h, 26, 2)? + little(h, 28, 2)?;
         Some((little(h, 6, 2)?, slice(self.data, start, e.compressed_size)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpacking_to_nothing_also_costs() {
+        let mut data = b"PK\x03\x04".to_vec();
+        data.resize(30, 0);
+        for i in 0..1000 {
+            data.extend([u8::from(i == 999), 0, 0, 0xFF, 0xFF]); // an empty block
+        }
+        let entry = Entry { name: String::new(), method: 8, compressed_size: 5000, offset: 0 };
+        let archive = Archive { data: &data, entries: vec![entry], remaining: Cell::new(15000) };
+        for _ in 0..3 {
+            assert!(archive.read(0).unwrap().is_empty());
+        }
+        assert!(archive.read(0).is_err());
     }
 }

@@ -47,6 +47,10 @@ static bool isCancelled(void *context) {
     format.numberStyle = NSNumberFormatterDecimalStyle;
     double largest = MAX(_view.size[0], MAX(_view.size[1], _view.size[2]));
     format.maximumFractionDigits = largest >= 1000 ? 1 : largest >= 10 ? 2 : 4;
+    if (largest < 0.001) {
+        format.usesSignificantDigits = YES;
+        format.maximumSignificantDigits = 3;
+    }
     NSString *(^text)(double) = ^(double v) { return [format stringFromNumber:@(v)]; };
     NSString *size = [NSString stringWithFormat:@"%@ × %@ × %@", text(_view.size[0]), text(_view.size[1]), text(_view.size[2])];
     return _view.unit[0] ? [size stringByAppendingFormat:@" %@", @(_view.unit)] : size;

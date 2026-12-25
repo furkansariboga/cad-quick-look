@@ -13,6 +13,7 @@
 #include <zlib.h>
 
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRep_Builder.hxx>
 #include <Geom_Plane.hxx>
@@ -120,7 +121,7 @@ int main(int argc, char** argv) {
         gzclose(gz);
     }
 
-    // Unusual files, for tests: a box in 10000 groups, and one next to a face without end.
+    // Unusual files, for tests: a box in 10000 groups, and one next to a face or an edge without end.
     {
         BRep_Builder builder;
         TopoDS_Shape box = BRepPrimAPI_MakeBox(10., 20., 30.).Shape(), nested = box;
@@ -137,6 +138,10 @@ int main(int argc, char** argv) {
         Handle(Geom_Plane) plane = new Geom_Plane(gp_Pln());
         builder.Add(both, BRepBuilderAPI_MakeFace(plane, 0., Precision::Infinite(), 0., 10., 1e-7).Face());
         BRepTools::Write(both, (base + "endless.brep").c_str());
+        builder.MakeCompound(both);
+        builder.Add(both, box);
+        builder.Add(both, BRepBuilderAPI_MakeEdge(gp_Pnt(0, 0, 0), gp_Pnt(1e50, 0, 0)).Edge());
+        BRepTools::Write(both, (base + "endless-edge.brep").c_str());
     }
 
     // The mesh formats, from what the core makes of the STEP file.

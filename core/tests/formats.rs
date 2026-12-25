@@ -219,3 +219,11 @@ fn amf_objects_and_constellations_with_the_same_number() {
     );
     assert_eq!(read("a.amf", amf).triangle_count(), 4); // 1, 2, and 3 in two places
 }
+
+#[test]
+fn obj_lines_that_continue() {
+    for end in [" \\\n", "\\\n", "\\\r\n"] {
+        let m = read("a.obj", format!("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3{end}4\n"));
+        assert_eq!(m.triangle_count(), 2, "{end:?}");
+    }
+}

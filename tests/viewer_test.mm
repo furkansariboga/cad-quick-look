@@ -2,6 +2,7 @@
 // viewer-test <samples>
 #import <Cocoa/Cocoa.h>
 
+#import "CQLModelLoader.h"
 #import "CQLViewerView.h"
 
 static int failures = 0;
@@ -166,6 +167,12 @@ int main(int argc, char **argv) {
         // Quick Look keeps the keyboard, and dragging doesn't move the window.
         CHECK(!viewer.eventView.acceptsFirstResponder && !viewer.eventView.mouseDownCanMoveWindow);
         CHECK([viewer.eventView acceptsFirstMouse:nil]);
+
+        NSString *tiny = [samples stringByAppendingPathComponent:@"tiny.obj"];
+        [@"v 0 0 0\nv 0.00003 0 0\nv 0 0.00002 0\nf 1 2 3\n" writeToFile:tiny atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        CQLLoadedModel *model = [CQLLoadedModel modelWithContentsOfURL:[NSURL fileURLWithPath:tiny] cancelled:nil error:nil];
+        NSString *point = NSLocale.currentLocale.decimalSeparator;
+        CHECK([[model.sizeDescription stringByReplacingOccurrencesOfString:point withString:@"."] hasPrefix:@"0.00003 × 0.00002 × 0"]);
 
         [viewer setFrameSize:NSMakeSize(200, 120)];  // a Finder column
         [viewer setFrameSize:NSMakeSize(600, 400)];

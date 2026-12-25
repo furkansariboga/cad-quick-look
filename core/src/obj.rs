@@ -62,8 +62,11 @@ pub fn read(data: &[u8], path: &Path, mesh: &mut MeshBuilder) -> Result<()> {
             }
             continued = false;
             for w in words {
-                if w == b"\\" {
-                    continued = true;
+                // The backslash can follow the last number without a space.
+                let number = w.strip_suffix(b"\\");
+                continued = number.is_some();
+                let w = number.unwrap_or(w);
+                if w.is_empty() {
                     break;
                 }
                 // Texture and normal numbers follow after a slash.
@@ -74,6 +77,9 @@ pub fn read(data: &[u8], path: &Path, mesh: &mut MeshBuilder) -> Result<()> {
                     Some(i) if i < 0 && i >= -count => (count + i) as u32,
                     _ => u32::MAX,
                 });
+                if continued {
+                    break;
+                }
             }
             if !continued {
                 mesh.add_polygon(&polygon, color)?;

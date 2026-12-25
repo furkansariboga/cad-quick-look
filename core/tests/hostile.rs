@@ -221,3 +221,86 @@ fn polygon_that_is_too_tangled_to_cut() {
     let _ = read("a.obj", obj);
     assert!(start.elapsed().as_secs() < 30);
 }
+
+/// The error, or an empty text, and the time that it took.
+fn outcome(name: &str, data: impl AsRef<[u8]>) -> (String, f64) {
+    let start = std::time::Instant::now();
+    let error = read(name, data).err().map(|e| e.to_string()).unwrap_or_default();
+    (error, start.elapsed().as_secs_f64())
+}
+fn model_3mf(objects: &str, items: &str) -> String {
+    format!("<model><resources>{objects}</resources><build>{items}</build></model>")
+}
+
+#[test]
+fn too_many_instances_are_refused_while_reading() {
+    const N: usize = 300_000;
+    let component = model_3mf(&format!("<object id=\"1\"><components>{}</components></object>", "<component/>".repeat(N)), "");
+    for (name, data) in [
+        ("a.3mf", fixtures::package(&model_3mf("", &"<item/>".repeat(N)))),
+        ("a.3mf", fixtures::package(&component)),
+        ("a.amf", format!("<amf><constellation id=\"1\">{}</constellation></amf>", "<instance/>".repeat(N)).into_bytes()),
+        ("a.amf", format!("<amf><object id=\"1\"><mesh>{}</mesh></object></amf>", "<volume/>".repeat(N)).into_bytes()),
+    ] {
+        let (error, seconds) = outcome(name, data);
+        assert!(error.ends_with("is too complex to preview."), "{name}: {error}");
+        assert!(seconds < 15.0, "{name}: {seconds}");
+    }
+}
+
+#[test]
+fn invalid_triangles_are_not_skipped_again_for_each_place() {
+    const TRIANGLES: usize = 500_000;
+    const PLACES: usize = 100_000;
+    let mesh = format!("<object id=\"1\"><mesh><triangles>{}</triangles></mesh></object>", "<triangle v1=\"7\" v2=\"8\" v3=\"9\"/>".repeat(TRIANGLES));
+    let (_, seconds) = outcome("a.3mf", fixtures::package(&model_3mf(&mesh, &"<item objectid=\"1\"/>".repeat(PLACES))));
+    assert!(seconds < 15.0, "3MF: {seconds}");
+    let amf = format!(
+        "<amf><object id=\"1\"><mesh><volume>{}</volume></mesh></object><constellation id=\"2\">{}</constellation></amf>",
+        "<triangle/>".repeat(TRIANGLES),
+        "<instance objectid=\"1\"/>".repeat(PLACES)
+    );
+    let (_, seconds) = outcome("a.amf", amf);
+    assert!(seconds < 15.0, "AMF: {seconds}");
+}
+
+#[test]
+fn names_in_a_large_archive_are_found_quickly() {
+    let names: Vec<String> = (0..20_000).map(|i| format!("{i}")).collect();
+    let part = model_3mf(&format!("<object id=\"5\">{}</object>", fixtures::mesh_3mf("")), "");
+    let package = |relationships: &str, root: &str| {
+        let mut members: Vec<(&str, &[u8])> = names.iter().map(|n| (&n[..], &b""[..])).collect();
+        members.extend([("_rels/.rels", relationships.as_bytes()), ("3D/root.model", root.as_bytes()), ("z.model", part.as_bytes())]);
+        fixtures::zip(&members, true)
+    };
+    let good = std::str::from_utf8(fixtures::RELATIONSHIPS).unwrap();
+    // The object doesn't exist, so only the names cost time.
+    let (_, seconds) = outcome("a.3mf", package(good, &model_3mf("", &"<item path=\"/z.model\" objectid=\"1\"/>".repeat(190_000))));
+    assert!(seconds < 15.0, "items: {seconds}");
+    let missing = "<Relationship Type=\"x/3dmodel\" Target=\"/missing\"/>".repeat(200_000);
+    let (_, seconds) = outcome("a.3mf", package(&missing, &part));
+    assert!(seconds < 15.0, "relationships: {seconds}");
+    let long = format!("<component path=\"/{}\" objectid=\"1\"/>", "n".repeat(60_000));
+    let object = format!("<object id=\"1\"><components>{long}</components></object>");
+    assert_eq!(outcome("a.3mf", package(good, &model_3mf(&object, "<item objectid=\"1\"/>"))).0, "The 3MF file is incomplete.");
+}
+
+#[test]
+fn many_layers_are_drawn_quickly() {
+    // Each one hides all of those before it.
+    let count = 20_000u32;
+    let mut stl = vec![0u8; 80];
+    stl.extend(count.to_le_bytes());
+    for i in 0..count {
+        let z = i as f32 * 0.0001;
+        for c in [0.0, 0.0, 1.0, 0.0, 0.0, z, 100.0, 0.0, z, 50.0, 100.0, z] {
+            stl.extend(c.to_le_bytes());
+        }
+        stl.extend([0, 0]);
+    }
+    let m = read("a.stl", stl).unwrap();
+    let start = std::time::Instant::now();
+    let picture = raster::render(&m, 1024, 1024);
+    assert!(start.elapsed().as_secs_f64() < 15.0, "{:?}", start.elapsed());
+    assert!(picture.chunks(4).filter(|p| p[3] > 0).count() > 100_000);
+}

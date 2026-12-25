@@ -12,6 +12,9 @@ use std::rc::Rc;
 
 const MAX_DEPTH: usize = 32;
 const MAX_INSTANCES: usize = 200_000;
+/// The longest path of a part, in bytes.
+const MAX_NAME: usize = 1000;
+const TOO_COMPLEX: &str = "The 3MF file is too complex to preview.";
 
 struct Component {
     /// `None`: in the same part.
@@ -72,6 +75,7 @@ fn parse(xml: &[u8], mesh: &MeshBuilder) -> Result<Part> {
     let mut object: Option<(i64, Object)> = None;
     let mut colors: Option<i64> = None;
     let mut count = 0u64;
+    let mut instances = 0;
     while let Some(node) = xml.next()? {
         count += 1;
         if count & 0xFFFF == 0 {
@@ -81,7 +85,13 @@ fn parse(xml: &[u8], mesh: &MeshBuilder) -> Result<Part> {
             Node::Start(e) => e,
             Node::End(name) => {
                 match &name[..] {
-                    b"object" => part.objects.extend(object.take()),
+                    b"object" => {
+                        if let Some((id, mut o)) = object.take() {
+                            let count = o.vertices.len();
+                            o.triangles.retain(|t| t.corners.iter().all(|&i| (i as usize) < count));
+                            part.objects.insert(id, o);
+                        }
+                    }
                     b"basematerials" | b"colorgroup" => colors = None,
                     _ => {}
                 }
@@ -89,6 +99,12 @@ fn parse(xml: &[u8], mesh: &MeshBuilder) -> Result<Part> {
             }
             Node::Text(_) => continue,
         };
+        if matches!(e.name(), b"item" | b"component") {
+            instances += 1;
+            if instances > MAX_INSTANCES {
+                return Err(TOO_COMPLEX.into());
+            }
+        }
         match (e.name(), &mut object) {
             (b"vertex", Some((_, o))) => {
                 let mut p = [0.0; 3];
@@ -136,11 +152,37 @@ fn parse(xml: &[u8], mesh: &MeshBuilder) -> Result<Part> {
 struct Reader<'a, 'm, 'o> {
     zip: &'a Archive<'a>,
     mesh: &'m mut MeshBuilder<'o>,
+    /// The parts of the package, by normalized name.
+    entries: HashMap<String, usize>,
     parts: HashMap<usize, Rc<Part>>,
     instances: usize,
 }
 
 impl Reader<'_, '_, '_> {
+    fn entry(&self, path: &str) -> Option<usize> {
+        if path.len() > MAX_NAME {
+            return None;
+        }
+        self.entries.get(&Archive::normalize(path)).copied()
+    }
+
+    fn root(&self) -> Result<usize> {
+        if let Some(rels) = self.entry("_rels/.rels") {
+            let data = self.zip.read(rels)?;
+            let mut xml = Xml::new(&data);
+            while let Some(node) = xml.next()? {
+                let Node::Start(e) = node else { continue };
+                if e.name() == b"Relationship" && e.string("Type").is_some_and(|t| t.ends_with("/3dmodel")) {
+                    if let Some(entry) = e.string("Target").and_then(|t| self.entry(&t)) {
+                        return Ok(entry);
+                    }
+                }
+            }
+        }
+        let is_model = |name: &str| name.to_lowercase().ends_with(".model");
+        Ok(self.zip.entries.iter().position(|e| is_model(&e.name)).ok_or("The 3MF file has no model.")?)
+    }
+
     fn part(&mut self, entry: usize) -> Result<Rc<Part>> {
         if let Some(p) = self.parts.get(&entry) {
             return Ok(p.clone());
@@ -159,8 +201,9 @@ impl Reader<'_, '_, '_> {
     fn place(&mut self, entry: usize, object: i64, t: &Transform, depth: usize) -> Result<()> {
         self.instances += 1;
         if depth > MAX_DEPTH || self.instances > MAX_INSTANCES {
-            return Err("The 3MF file is too complex to preview.".into());
+            return Err(TOO_COMPLEX.into());
         }
+        self.mesh.check()?;
         let part = self.part(entry)?;
         let Some(o) = part.objects.get(&object) else { return Ok(()) };
         let base = self.mesh.vertex_count() as u32;
@@ -171,9 +214,6 @@ impl Reader<'_, '_, '_> {
         let mirrored = t.mirrors();
         for f in &o.triangles {
             let [a, b, c] = f.corners;
-            if f.corners.iter().any(|&i| i as usize >= o.vertices.len()) {
-                continue;
-            }
             let color = if f.color.is_some() { self.color(&part, f.color) } else { own };
             let (b, c) = if mirrored { (c, b) } else { (b, c) };
             self.mesh.add_triangle([base + a, base + b, base + c], color)?;
@@ -186,33 +226,20 @@ impl Reader<'_, '_, '_> {
 
     fn place_component(&mut self, entry: usize, c: &Component, parent: &Transform, depth: usize) -> Result<()> {
         let entry = match &c.part {
-            Some(path) => self.zip.find(path).ok_or("The 3MF file is incomplete.")?,
+            Some(path) => self.entry(path).ok_or("The 3MF file is incomplete.")?,
             None => entry,
         };
         self.place(entry, c.object, &c.transform.then(parent), depth)
     }
 }
 
-fn root(zip: &Archive) -> Result<usize> {
-    if let Some(rels) = zip.find("_rels/.rels") {
-        let data = zip.read(rels)?;
-        let mut xml = Xml::new(&data);
-        while let Some(node) = xml.next()? {
-            let Node::Start(e) = node else { continue };
-            if e.name() == b"Relationship" && e.string("Type").is_some_and(|t| t.ends_with("/3dmodel")) {
-                if let Some(entry) = e.string("Target").and_then(|t| zip.find(&t)) {
-                    return Ok(entry);
-                }
-            }
-        }
-    }
-    let is_model = |name: &str| name.to_lowercase().ends_with(".model");
-    Ok(zip.entries.iter().position(|e| is_model(&e.name)).ok_or("The 3MF file has no model.")?)
-}
-
 pub fn read(zip: &Archive, mesh: &mut MeshBuilder) -> Result<()> {
-    let entry = root(zip)?;
-    let mut reader = Reader { zip, mesh, parts: HashMap::new(), instances: 0 };
+    let mut entries = HashMap::new();
+    for (i, e) in zip.entries.iter().enumerate() {
+        entries.entry(Archive::normalize(&e.name)).or_insert(i);
+    }
+    let mut reader = Reader { zip, mesh, entries, parts: HashMap::new(), instances: 0 };
+    let entry = reader.root()?;
     let part = reader.part(entry)?;
     reader.mesh.unit = match part.unit.as_deref() {
         Some("micron") => "µm",

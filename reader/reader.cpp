@@ -244,6 +244,8 @@ private:
         TopLoc_Location location;
         const Handle(Poly_Polygon3D)& line = BRep_Tool::Polygon3D(edge, location);
         if (line.IsNull()) return;
+        for (int i = 1; i <= line->NbNodes(); ++i)
+            if (!isUsable(line->Nodes().Value(i))) return;
         for (int i = 1; i < line->NbNodes(); ++i) {
             addPoint(model_.edges, line->Nodes().Value(i).Transformed(location));
             addPoint(model_.edges, line->Nodes().Value(i + 1).Transformed(location));
